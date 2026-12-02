@@ -3739,40 +3739,38 @@ function openAttDownload(oneEmpId){
   const act=db.employees.filter(e=>!e.isInactive).slice().sort((x,y)=>(x.name||'').localeCompare(y.name||'','ko'));
   const staff=act.filter(e=>!isHiddenFromPersonal(e)), execs=act.filter(e=>isHiddenFromPersonal(e)), extras=_attExtraNames();
   const defYm=(window._attYm&&months.includes(window._attYm))?window._attYm:(months[0]||todayStr().slice(0,7));
-  const SEL='width:100%;padding:9px 10px;border:1px solid var(--border2);border-radius:var(--radius);font-size:15px;background:#fff';
   const one=oneEmpId!=null&&oneEmpId!=='';
+  const SEL='flex:1;min-width:0;padding:9px 10px;border:1px solid var(--border2);border-radius:var(--radius);font-size:15px;background:#fff';
   const opt=(v,t,on)=>`<option value="${v}"${on?' selected':''}>${t}</option>`;
   openModal(`
     <div class="modal-title">📥 근태 내역 다운로드</div>
-    <div class="field" style="margin-bottom:14px">
+    <div class="field" style="margin-bottom:16px">
       <label style="font-weight:700">기간</label>
-      <select id="ad-period" onchange="_adSync()" style="${SEL}">
-        ${opt('month','월 선택',one)}${opt('thisMonth','이번 달',false)}${opt('lastMonth','지난 달',false)}${opt('year',currentYear+'년 전체',!one)}${opt('custom','직접 지정 (시작일 ~ 종료일)',false)}
-      </select>
-      <select id="ad-month" style="${SEL};margin-top:8px">${(months.length?months:[defYm]).map(m=>opt(m, m.slice(0,4)+'년 '+Number(m.slice(5))+'월', m===defYm)).join('')}</select>
-      <div id="ad-custom" style="display:none;gap:8px;align-items:center;margin-top:8px">
-        <input type="date" id="ad-from" value="${defYm}-01" style="${SEL};flex:1"><span>~</span><input type="date" id="ad-to" value="${todayStr()}" style="${SEL};flex:1">
+      <div style="display:flex;gap:8px">
+        <select id="ad-period" onchange="_adSync()" style="${SEL}">${opt('month','월 선택',true)}${opt('year','전체',false)}</select>
+        <select id="ad-month" style="${SEL}">${(months.length?months:[defYm]).map(m=>opt(m, m.slice(0,4)+'년 '+Number(m.slice(5))+'월', m===defYm)).join('')}</select>
       </div>
     </div>
     <div class="field" style="margin-bottom:6px">
       <label style="font-weight:700">대상</label>
-      <select id="ad-target" onchange="_adSync()" style="${SEL}">
-        ${opt('all','전체 (직원 + 상임이사 + 기타 인원)',!one)}${opt('staff','직원만',false)}${opt('exec','상임이사만',false)}${opt('extra','기타 인원만 ('+extras.length+'명)',false)}${opt('one','한 명 선택',one)}
-      </select>
-      <select id="ad-one" style="${SEL};margin-top:8px">
-        <optgroup label="직원">${staff.map(e=>opt('e:'+e.id, esc(e.name)+' ('+esc(e.dept)+')', String(e.id)===String(oneEmpId))).join('')}</optgroup>
-        ${execs.length?`<optgroup label="상임이사">${execs.map(e=>opt('e:'+e.id, esc(e.name)+' ⭐', String(e.id)===String(oneEmpId))).join('')}</optgroup>`:''}
-        ${extras.length?`<optgroup label="기타 인원">${extras.map(n=>opt('x:'+esc(n), esc(n), false)).join('')}</optgroup>`:''}
-      </select>
+      <div style="display:flex;gap:8px">
+        <select id="ad-target" onchange="_adSync()" style="${SEL}">${opt('one','직원 선택',one)}${opt('all','전체',!one)}</select>
+        <select id="ad-one" style="${SEL}">
+          <optgroup label="직원">${staff.map(e=>opt('e:'+e.id, esc(e.name)+' ('+esc(e.dept)+')', String(e.id)===String(oneEmpId))).join('')}</optgroup>
+          ${execs.length?`<optgroup label="상임이사">${execs.map(e=>opt('e:'+e.id, esc(e.name)+' ⭐', String(e.id)===String(oneEmpId))).join('')}</optgroup>`:''}
+          ${extras.length?`<optgroup label="기타 인원">${extras.map(n=>opt('x:'+esc(n), esc(n), false)).join('')}</optgroup>`:''}
+        </select>
+      </div>
     </div>
-    <div style="font-size:12px;color:var(--text3);margin-top:10px">※ 한 파일에 <b>직원기준</b>·<b>일자기준</b> 시트 2개로 내려받습니다. 상임이사·기타 인원은 출퇴근 기록만 표시됩니다.</div>
+    <div style="font-size:12px;color:var(--text3);margin-top:10px">※ 기간 [전체] = ${currentYear}년 전체 · 대상 [전체] = 직원 + 상임이사 + 기타 인원<br>※ 한 파일에 직원기준·일자기준 시트 2개로 내려받습니다.</div>
     <div class="modal-footer"><div></div><div style="display:flex;gap:8px"><button class="btn" onclick="closeModal()">취소</button><button class="btn btn-primary" onclick="runAttDownload()">📥 다운로드</button></div></div>`);
   _adSync();
 }
+// 왼쪽 드롭다운이 [전체]면 오른쪽 드롭다운 비활성화
 function _adSync(){
-  const p=document.getElementById('ad-period')?.value, t=document.getElementById('ad-target')?.value;
-  const show=(id,on,d)=>{ const el=document.getElementById(id); if(el) el.style.display=on?(d||'block'):'none'; };
-  show('ad-month', p==='month'); show('ad-custom', p==='custom', 'flex'); show('ad-one', t==='one');
+  const set=(id,off)=>{ const el=document.getElementById(id); if(!el) return; el.disabled=off; el.style.opacity=off?'0.45':'1'; el.style.background=off?'var(--bg)':'#fff'; };
+  set('ad-month', document.getElementById('ad-period')?.value==='year');
+  set('ad-one', document.getElementById('ad-target')?.value==='all');
 }
 function _ymEnd(ym){ const [y,m]=ym.split('-').map(Number); return ym+'-'+String(new Date(y,m,0).getDate()).padStart(2,'0'); }
 async function runAttDownload(){
@@ -3784,32 +3782,24 @@ async function runAttDownload(){
     const ds=[...(db.attendance||[]).map(a=>String(a.date)), ...(db.attendanceExtra||[]).map(r=>String(r.date))].filter(d=>d.startsWith(yr)).sort();
     if(!ds.length){ showToast('⚠️ '+yr+'년 출퇴근 기록이 없습니다'); return; }
     from=ds[0]; to=ds[ds.length-1]; plabel=yr+'년';
-  } else if(p==='thisMonth'){ from=thisYm+'-01'; to=today; plabel=thisYm.replace('-','년 ')+'월';
-  } else if(p==='lastMonth'){ const d=parseLocalDate(thisYm+'-01'); d.setMonth(d.getMonth()-1); const ym=toLocalDateStr(d).slice(0,7); from=ym+'-01'; to=_ymEnd(ym); plabel=ym.replace('-','년 ')+'월';
-  } else if(p==='month'){ const ym=document.getElementById('ad-month').value; from=ym+'-01'; to=_ymEnd(ym); if(ym===thisYm&&to>today) to=today; plabel=ym.replace('-','년 ')+'월';
   } else {
-    from=document.getElementById('ad-from').value; to=document.getElementById('ad-to').value;
-    if(!from||!to){ showToast('⚠️ 시작일과 종료일을 입력하세요'); return; }
-    if(from>to){ showToast('⚠️ 시작일이 종료일보다 늦습니다'); return; }
-    plabel=from.replace(/-/g,'.')+'~'+to.replace(/-/g,'.');
+    const ym=document.getElementById('ad-month').value; from=ym+'-01'; to=_ymEnd(ym); if(ym===thisYm&&to>today) to=today; plabel=ym.replace('-','년 ')+'월';
   }
   const inR=d=>d>=from&&d<=to;
-  const hasAtt=new Set((db.attendance||[]).filter(a=>inR(String(a.date))).map(a=>String(a.empId)));
-  const extraIn=_attExtraNames().filter(n=>(db.attendanceExtra||[]).some(r=>r.name===n&&inR(String(r.date))));
-  const ord=getSortedByPosition();   // 직책 순서
-  const pick=list=>{ const ids=new Set(list.map(e=>String(e.id))); const sorted=ord.filter(e=>ids.has(String(e.id))); return sorted.concat(list.filter(e=>!sorted.includes(e))); };
-  const staffL=pick(db.employees.filter(e=>!isHiddenFromPersonal(e)&&(!e.isInactive||hasAtt.has(String(e.id)))));
-  const execL=pick(db.employees.filter(e=>isHiddenFromPersonal(e)&&(!e.isInactive||hasAtt.has(String(e.id)))));
-  const extraL=extraIn.map(n=>({id:'x:'+n, name:n, dept:'기타 인원', _extra:true}));
   let people, tlabel;
-  if(t==='staff'){ people=staffL; tlabel='직원'; }
-  else if(t==='exec'){ people=execL; tlabel='상임이사'; }
-  else if(t==='extra'){ people=extraL; tlabel='기타인원'; }
-  else if(t==='one'){
+  if(t==='one'){
     const v=document.getElementById('ad-one').value||'';
     if(v.startsWith('x:')){ const n=v.slice(2); people=[{id:'x:'+n, name:n, dept:'기타 인원', _extra:true}]; tlabel=n; }
     else { const e=eid(v.slice(2)); people=e?[e]:[]; tlabel=e?e.name:''; }
-  } else { people=[...execL, ...staffL, ...extraL]; tlabel='전체'; }
+  } else {
+    const hasAtt=new Set((db.attendance||[]).filter(a=>inR(String(a.date))).map(a=>String(a.empId)));
+    const ord=getSortedByPosition();   // 직책 순서
+    const pick=list=>{ const ids=new Set(list.map(e=>String(e.id))); const sorted=ord.filter(e=>ids.has(String(e.id))); return sorted.concat(list.filter(e=>!sorted.includes(e))); };
+    const staffL=pick(db.employees.filter(e=>!isHiddenFromPersonal(e)&&(!e.isInactive||hasAtt.has(String(e.id)))));
+    const execL=pick(db.employees.filter(e=>isHiddenFromPersonal(e)&&(!e.isInactive||hasAtt.has(String(e.id)))));
+    const extraL=_attExtraNames().filter(n=>(db.attendanceExtra||[]).some(r=>r.name===n&&inR(String(r.date)))).map(n=>({id:'x:'+n, name:n, dept:'기타 인원', _extra:true}));
+    people=[...execL, ...staffL, ...extraL]; tlabel='전체';
+  }
   if(!people.length){ showToast('⚠️ 선택한 기간·대상에 해당하는 사람이 없습니다'); return; }
   closeModal();
   showToast('📥 근태 내역 만드는 중...');
@@ -3933,11 +3923,11 @@ function renderOverview(){
     const cRemAlert=cRem>=40;
     const isExec=isHiddenFromPersonal(e);   // 상임이사(대표이사 포함): 연차·특근·대휴 집계 안 함
     const NA=`<span style="font-size:13px;color:#bbb">—</span>`;
-    const extBadge=isExec?`<span class="badge" style="background:#f1f0ec;color:#666;border:1px solid #ddd;font-size:11px;margin-left:5px">⭐ 상임이사</span>`:'';
+    const extBadge=isExec?`<span class="badge" style="background:#f1f0ec;color:#666;border:1px solid #ddd;font-size:11px;margin-left:5px">⭐</span>`:'';
     const yanggamBadge=isYanggam?`<span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:11px;margin-left:5px">양감 계약직</span>`:'';
     return`<tr ${isExec?'style="background:#fafafa"':''}>
-      <td><div class="name-cell">${av(e.id)}<span style="color:var(--accent);cursor:pointer;text-decoration:underline" onclick="openEmpProfile(${e.id})" title="${e.name}님의 상세 근태내역">${e.name}</span>${extBadge}${yanggamBadge}</div></td>
-      <td>${e.dept}</td>
+      <td><div class="name-cell">${av(e.id)}<span style="color:var(--accent);cursor:pointer;text-decoration:underline;white-space:nowrap" onclick="openEmpProfile(${e.id})" title="${e.name}님의 상세 근태내역">${e.name}</span>${extBadge}${yanggamBadge}</div></td>
+      <td style="white-space:nowrap">${e.dept}</td>
       <td>${isExec?NA:badge(Math.round(lUsed/8*10)/10+'일','leave')}</td>
       <td>${isExec?NA:`<div style="display:flex;align-items:center;gap:6px">
         <span style="${lRemAlert?'color:var(--danger);font-weight:700':''}">${lRemDays}일${lRemAlert?' ⚠️':''}</span>
@@ -4040,7 +4030,7 @@ function renderOverview(){
           style="padding:6px 12px;border:1px solid var(--border2);border-radius:var(--radius);font-size:14px;width:180px">
       </div>
       <div class="table-wrap"><table id="overview-table">
-        <thead><tr><th>직원</th><th>부서</th><th>연차 사용</th><th>잔여 연차</th><th>대체휴무 잔여</th><th>출장</th><th>교통비</th>
+        <thead><tr><th style="white-space:nowrap">직원<div style="font-size:11px;font-weight:400;color:var(--text3);margin-top:2px">⭐=상임이사</div></th><th>부서</th><th>연차 사용</th><th>잔여 연차</th><th>대체휴무 잔여</th><th>출장</th><th>교통비</th>
           <th>출퇴근 내역<br><button class="btn btn-sm" style="font-size:11px;padding:2px 8px;margin-top:3px" onclick="openAttendanceUpload()">📤 업로드</button> <button class="btn btn-sm" style="font-size:11px;padding:2px 8px;margin-top:3px" onclick="openAttDownload()" title="기간·대상을 골라 출퇴근 기록 다운로드 (직원기준·일자기준 시트)">📥 다운로드</button> <button class="btn btn-sm" style="font-size:11px;padding:2px 8px;margin-top:3px" onclick="openAttendanceExtra()" title="직원명부에 없는 기록기 사용자">🗂️ 기타 인원${(db.attendanceExtra||[]).length?' ('+new Set((db.attendanceExtra||[]).map(r=>r.name)).size+')':''}</button></th>
           <th>관련 서류</th></tr></thead>
         <tbody>${rows||emptyRow(8)}</tbody>
