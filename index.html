@@ -404,7 +404,7 @@ function _calcDefaultCardYM(){
 let currentMonth = _calcDefaultCardYM().m;   // 개인카드 귀속월
 let cardYear = _calcDefaultCardYM().y;       // 개인카드 귀속연도
 let calYear = new Date().getFullYear(), calMonth = new Date().getMonth()+1;
-let reqFilter = 'all', reqTypeFilter = 'all';
+let reqFilter = 'all', reqTypeFilter = 'all', reqProcFilter = 'all';
 let _overviewSort = 'default'; // default | name | joindate | leavedesc | compdesc
 let _keepScroll = false; // 승인/반려 시 스크롤 유지 플래그
 let nextId = 100, nextEventId = 100, nextHealthId = 100;
@@ -663,7 +663,8 @@ function normalizeReq(r) {
     date:r.date||'', otType:r.ot_type||'', useTransport:r.use_transport||false,
     dest:r.dest||'', tripKind:r.trip_kind||'', allowance:r.allowance||0,
     transReqPending:r.trans_req_pending||false,
-    startTime:r.start_time||'', endTime:r.end_time||'' };
+    startTime:r.start_time||'', endTime:r.end_time||'',
+    processedBy:r.processed_by||'', processedById:r.processed_by_id||'', processedAt:r.processed_at||'' };
 }
 function normalizeEv(r) {
   return { id:r.id, empId:r.emp_id??null, type:r.type, name:r.name,
@@ -1055,7 +1056,8 @@ function exportExcel() {
       '구분': r.leaveType||r.otType||r.tripKind||'',
       '시작일': r.startDate||r.date||'', '종료일': r.endDate||'',
       '시간(h)': r.hours||'', '사유': r.reason||'',
-      '상태': statusMap[r.status]||r.status, '신청일': r.reqDate||'' };
+      '상태': statusMap[r.status]||r.status, '신청일': r.reqDate||'',
+      '처리자': r.processedBy||'', '처리일시': r.processedAt?_fmtProcAt(r.processedAt):'' };
   });
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reqRows), '신청 내역');
 
@@ -5280,6 +5282,10 @@ function renderRequests(){
     (isAdmin || (currentEmp && String(r.empId)===String(currentEmp.id))));
   if(reqFilter!=='all')list=list.filter(r=>r.status===reqFilter);
   if(reqTypeFilter!=='all')list=list.filter(r=>r.type===reqTypeFilter);
+  // 처리자 목록 (올해 처리 기록 기준)
+  const _procNames=[...new Set(db.requests.filter(r=>String(r.year)===String(yr)&&r.processedBy).map(r=>r.processedBy))].sort();
+  if(reqProcFilter==='none')list=list.filter(r=>r.status!=='pending'&&!r.processedBy);
+  else if(reqProcFilter!=='all')list=list.filter(r=>r.processedBy===reqProcFilter);
   list=list.slice().sort((a,b)=>b.id-a.id);
   // 건강검진 신청 목록 (관리자만)
   const healthRows=isAdmin?db.health.filter(h=>String(h.year)===String(yr))
@@ -5319,7 +5325,7 @@ function renderRequests(){
       <td style="max-width:200px;font-size:13px">${det}</td>
       <td style="font-size:13px;color:var(--text2);max-width:120px">${r.reason||''}</td>
       <td style="font-size:13px;color:var(--text2)">${(r.type==='leave'||r.type==='comp'||r.type==='ot')?(r.substitute||'—'):'—'}</td>
-      <td>${fmt(r.reqDate)}</td><td>${statusBadge(r.status)}</td>
+      <td>${fmt(r.reqDate)}</td><td>${statusBadge(r.status)}${procLine(r)}</td>
       <td style="white-space:nowrap">
         ${canA?`<button class="btn btn-sm btn-ok" onclick="approveReq(${r.id})">승인</button> <button class="btn btn-sm btn-danger" onclick="rejectReq(${r.id})">반려</button>`:''}
         ${canE&&r.status!=='pending'&&isAdmin?`<button class="btn btn-sm" onclick="delReq(${r.id})">삭제</button>`:''}
@@ -5339,12 +5345,17 @@ function renderRequests(){
         <select onchange="setRTF(this.value)" style="padding:5px 10px;border:1px solid var(--border2);border-radius:var(--radius);font-size:14px;background:var(--surface);color:var(--text)">
           ${['all','leave','ot','comp','trip','outside','education'].map(t=>`<option value="${t}" ${reqTypeFilter===t?'selected':''}>${{all:'전체 유형',leave:'연차',ot:'특근',comp:'대체휴무',trip:'출장',outside:'외근',education:'외근(교육·이전)'}[t]}</option>`).join('')}
         </select>
+        ${isAdmin?`<select onchange="setRPF(this.value)" title="승인·반려한 관리자로 거르기" style="padding:5px 10px;border:1px solid var(--border2);border-radius:var(--radius);font-size:14px;background:var(--surface);color:var(--text)">
+          <option value="all" ${reqProcFilter==='all'?'selected':''}>전체 처리자</option>
+          ${_procNames.map(n=>`<option value="${n}" ${reqProcFilter===n?'selected':''}>👤 ${n}</option>`).join('')}
+          <option value="none" ${reqProcFilter==='none'?'selected':''}>처리자 기록 없음(이전 건)</option>
+        </select>`:''}
         <button class="btn btn-primary btn-sm" onclick="openAddRequest()">+ 신청하기</button>
       </div>
     </div>
     <div class="card">
       <div class="table-wrap"><table id="req-table">
-        <thead><tr><th>직원</th><th>부서</th><th>유형</th><th>내용</th><th>사유</th><th>추가 수신인</th><th>신청일</th><th>상태</th><th>처리</th></tr></thead>
+        <thead><tr><th>직원</th><th>부서</th><th>유형</th><th>내용</th><th>사유</th><th>추가 수신인</th><th>신청일</th><th>상태 · 처리자</th><th>처리</th></tr></thead>
         <tbody>${rows||emptyRow(8)}</tbody>
       </table></div>
     </div>
@@ -5360,6 +5371,38 @@ function renderRequests(){
 }
 function setRF(f){reqFilter=f;renderRequests();}
 function setRTF(f){reqTypeFilter=f;renderRequests();}
+// ── 승인/반려 처리자 기록 ──
+// requests 테이블의 processed_by(이름) · processed_by_id(직원ID) · processed_at(처리일시)에 저장
+function _procStamp(){
+  return {
+    processed_by: (currentEmp && currentEmp.name) || (currentUser && currentUser.email) || '관리자',
+    processed_by_id: currentEmp ? String(currentEmp.id) : '',
+    processed_at: new Date().toISOString()
+  };
+}
+function _fmtProcAt(iso){
+  if(!iso) return '';
+  const d=new Date(new Date(iso).getTime()+9*3600*1000);
+  if(isNaN(d)) return '';
+  const p=n=>String(n).padStart(2,'0');
+  return `${String(d.getUTCFullYear()).slice(2)}.${p(d.getUTCMonth()+1)}.${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
+// 처리자 칸이 DB에 아직 없으면 → 처리자 없이 저장(승인 자체는 막지 않음) + 한 번 안내
+async function _sbUpdateReqProc(id, data){
+  if (!window._procColsMissing && _supa) {
+    const st=_procStamp();
+    const { data:d, error } = await _supa.from('requests').update(Object.assign({}, data, st)).eq('id', id).select();
+    if (!error && d && d.length) return st;
+    if (!(error && /processed_/.test(error.message||''))) { if(error) console.error('update error:', error); return false; }
+    window._procColsMissing = true;
+    setTimeout(()=>showToast('⚠️ 처리자 기록 칸이 DB에 없습니다 — SQL 실행 후부터 기록됩니다'), 1800);
+  }
+  return (await sbUpdate('requests', id, data)) ? 'plain' : false;
+}
+function _applyProc(r, res){
+  if (!res || typeof res!=='object') return;
+  r.processedBy=res.processed_by; r.processedById=res.processed_by_id; r.processedAt=res.processed_at;
+}
 async function approveReq(id){
   _keepScroll=true;
   const r=db.requests.find(x=>String(x.id)===String(id));
@@ -5372,9 +5415,10 @@ async function approveReq(id){
       updateData.use_transport=true;
       updateData.trans_req_pending=false;
     }
-    if(!await sbUpdate('requests', id, updateData)){ await onSaveFailed('승인 저장 실패'); return; }
+    const res = await _sbUpdateReqProc(id, updateData);
+    if(!res){ await onSaveFailed('승인 저장 실패'); return; }
     // DB 저장 성공 후에만 화면 상태 반영
-    r.status='approved';
+    r.status='approved'; _applyProc(r,res);
     if(updateData.use_transport){ r.useTransport=true; r.transReqPending=false; }
     saveAll();
     showToast(r.useTransport?'✅ 승인됨 — 교통비 전환 완료 (교통비 관리에 반영)':'✅ 승인됨');
@@ -5385,21 +5429,27 @@ async function rejectReq(id){
   _keepScroll=true;
   const r=db.requests.find(x=>String(x.id)===String(id));
   if(r){
-    const updateData={status:'rejected'};
     // 교통비 전환 신청 취소면 transReqPending 초기화 (status는 기존 approved 유지)
     if(r.transReqPending){
-      // status는 approved 그대로 유지, 전환 신청만 취소
-      if(!await sbUpdate('requests', id, {trans_req_pending:false})){ await onSaveFailed('반려 저장 실패'); return; }
-      r.transReqPending=false;
+      const res = await _sbUpdateReqProc(id, {trans_req_pending:false});
+      if(!res){ await onSaveFailed('반려 저장 실패'); return; }
+      r.transReqPending=false; _applyProc(r,res);
       saveAll(); showToast('↩️ 교통비 전환 신청 취소됨');
     } else {
-      if(!await sbUpdate('requests', id, {status:'rejected'})){ await onSaveFailed('반려 저장 실패'); return; }
-      r.status='rejected';
+      const res = await _sbUpdateReqProc(id, {status:'rejected'});
+      if(!res){ await onSaveFailed('반려 저장 실패'); return; }
+      r.status='rejected'; _applyProc(r,res);
       saveAll(); showToast('❌ 반려됨');
     }
   }
   renderRequests();
 }
+// 처리자 표시 (상태 아래 작게) — 승인/반려된 건만
+function procLine(r){
+  if(!r.processedBy) return '';
+  return `<div style="font-size:11px;color:var(--text3);margin-top:3px;white-space:nowrap" title="처리일시 ${_fmtProcAt(r.processedAt)}">👤 ${r.processedBy}${r.processedAt?' · '+_fmtProcAt(r.processedAt):''}</div>`;
+}
+function setRPF(f){reqProcFilter=f;renderRequests();}
 async function delReq(id,rerender){
   const r=db.requests.find(x=>String(x.id)===String(id));
   if(!r)return;
@@ -6100,7 +6150,7 @@ function openMyRequestStatus(){
     const e = r.endDate||r.startDate;
     return `<tr><td style="white-space:nowrap;font-weight:600">${t}</td>
       <td style="white-space:nowrap">${fmt(r.startDate)}${e&&e!==r.startDate?' ~ '+fmt(e):''}</td>
-      <td>${statusBadge(r.status)}</td></tr>`;
+      <td>${statusBadge(r.status)}${procLine(r)}</td></tr>`;
   }).join('');
   openModal(`<div class="modal-title">📋 ${currentYear}년 내 신청 현황 <span style="font-size:13px;color:var(--text3);font-weight:600;margin-left:6px">승인 대기 ${pend}건</span></div>
     <div style="max-height:60vh;overflow-y:auto"><div class="table-wrap"><table>
