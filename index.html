@@ -1173,13 +1173,13 @@ function showLoginScreen() {
       -->
       <!-- 바로가기 추가 버튼 (항상 표시, 이미 앱으로 실행 중이면 숨김) -->
       <div id="login-shortcut-box" style="margin-top:18px;padding-top:14px;border-top:1px dashed var(--border2)">
-        <div style="font-size:12px;color:var(--text3);text-align:center;margin-bottom:8px">자주 쓰신다면 바로가기를 만들어 두세요</div>
+        <div style="font-size:13px;font-weight:800;color:var(--text2);text-align:center;margin-bottom:8px">📌 바로가기 설치</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
           <button type="button" onclick="addShortcutPC()" class="login-sc-btn">
-            <span style="font-size:20px;line-height:1">🖥️</span><span>PC 바탕화면에<br>바로가기</span>
+            <span style="font-size:20px;line-height:1">🖥️</span><span>PC 설치</span>
           </button>
           <button type="button" onclick="addShortcutMobile()" class="login-sc-btn">
-            <span style="font-size:20px;line-height:1">📱</span><span>휴대폰 홈 화면에<br>바로가기</span>
+            <span style="font-size:20px;line-height:1">📱</span><span>Mobile 설치</span>
           </button>
         </div>
       </div>
@@ -1668,6 +1668,18 @@ async function _scTryNativeInstall(){
   _deferredInstall = null; window.__bip = null; updateInstallButtons();
   return true;
 }
+// 바로 설치가 안 될 때: 이유 한 줄 + (접힌) 직접 만드는 방법
+function _scFallbackHtml(steps, extra){
+  const br=_detectBrowser();
+  const isIOS=_isIOSDevice() || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+  let why;
+  if (isIOS) why='아이폰·아이패드는 Apple 정책상 버튼으로 바로 설치할 수 없습니다.';
+  else if (!_scCanOneClick()) why=_BR_NAME[br]+'은(는) 바로 설치를 지원하지 않습니다. <b>Chrome · Edge · 웨일 · 삼성인터넷</b>에서 눌러 주세요.';
+  else why='이미 설치되어 있거나, 사이트의 설치 정보(manifest·아이콘)가 서버에 올라가 있지 않아 바로 설치할 수 없습니다.<br><span style="font-size:13px;color:var(--text2)">바탕화면·시작 메뉴·홈 화면에 <b>JM근태</b> 아이콘이 있는지 먼저 확인해 주세요.</span>';
+  return '<div style="font-size:14px;line-height:1.6;background:#fffbeb;border:1px solid #fde68a;border-radius:var(--radius);padding:10px 12px;margin-bottom:10px">'+why+'</div>'
+    +'<details style="font-size:14px"><summary style="cursor:pointer;color:var(--accent);font-weight:700;margin-bottom:8px">직접 만드는 방법 보기</summary>'
+    +_scStepsHtml(steps)+(extra||'')+'</details>';
+}
 // 원클릭이 되는 브라우저인데 이벤트가 없을 때 (이미 설치됨 / 사이트 설치정보 누락)
 function _scNotReadyHtml(){
   return '<div style="font-size:14px;line-height:1.6;background:#fffbeb;border:1px solid #fde68a;border-radius:var(--radius);padding:10px 12px;margin-bottom:12px">'
@@ -1684,9 +1696,9 @@ function copyShortcutUrl(){
 async function addShortcutPC(){
   if (_isStandaloneApp()) { showToast('이미 바로가기(앱)로 실행 중입니다'); return; }
   if (_isMobileDevice()) {
-    _scModal('🖥️ PC 바탕화면 바로가기',
+    _scModal('🖥️ PC 설치',
       '<div style="font-size:14px;line-height:1.6;margin-bottom:10px">지금은 <b>휴대폰</b>으로 접속하셨어요.<br>PC 바로가기는 <b>회사 PC 브라우저</b>에서 이 화면을 열고 같은 버튼을 눌러 주세요.</div>'
-      +'<div style="font-size:13px;color:var(--text2)">휴대폰에 만들려면 옆의 <b>[📱 휴대폰 홈 화면에 바로가기]</b> 버튼을 눌러 주세요.</div>');
+      +'<div style="font-size:13px;color:var(--text2)">휴대폰에 만들려면 옆의 <b>[📱 Mobile 설치]</b> 버튼을 눌러 주세요.</div>');
     return;
   }
   // 브라우저가 설치 가능 상태로 알려준 경우 → 바로 설치 창 (지금 쓰는 브라우저로 열리는 바로가기 생성)
@@ -1721,8 +1733,8 @@ async function addShortcutPC(){
     ? '<div style="font-size:13px;color:var(--text2);background:#fffbeb;border:1px solid #fde68a;border-radius:var(--radius);padding:8px 10px;margin-top:4px">💡 주소창 오른쪽 끝에 <span class="sc-key">⊕</span> 또는 <span class="sc-key">🖥️↓</span> 설치 아이콘이 보이면, 그걸 눌러도 바로 만들어집니다.</div>'
     : '<div style="font-size:12px;color:var(--text3);margin-top:4px">※ 이 방법으로 만든 바로가기는 PC의 <b>기본 브라우저</b>로 열립니다. 지금 브라우저로 열고 싶으면 Chrome·Edge·웨일에서 만들어 주세요.</div>';
 
-  _scModal('🖥️ PC 바탕화면에 바로가기 만들기',
-    _scBrowserChip() + (_scCanOneClick()?_scNotReadyHtml():'') + _scStepsHtml(steps) + tipInstallIcon);
+  _scModal('🖥️ PC 설치',
+    _scBrowserChip() + _scFallbackHtml(steps, tipInstallIcon));
 }
 
 // 📱 휴대폰 홈 화면 바로가기
@@ -1731,11 +1743,11 @@ async function addShortcutMobile(){
 
   // PC에서 누른 경우 → QR코드로 휴대폰에서 열도록 안내
   if (!_isMobileDevice()) {
-    _scModal('📱 휴대폰 홈 화면에 바로가기',
+    _scModal('📱 Mobile 설치',
       '<div style="font-size:14px;line-height:1.6;margin-bottom:12px;text-align:center">휴대폰 <b>카메라</b>로 아래 QR코드를 비추면<br>근태관리 화면이 열립니다.</div>'
       +'<div id="sc-qr" style="display:flex;justify-content:center;margin-bottom:12px;min-height:180px;align-items:center;color:var(--text3);font-size:13px">QR코드 만드는 중…</div>'
       +'<div style="text-align:center;font-size:13px;color:var(--text2);margin-bottom:12px;word-break:break-all">'+_scUrl()+'</div>'
-      +_scStepsHtml(['휴대폰으로 QR코드 스캔 → 화면 열기','로그인 화면 아래 <span class="sc-key">📱 휴대폰 홈 화면에 바로가기</span> 버튼 누르기','안내대로 따라 하면 홈 화면에 아이콘이 생깁니다']));
+      +_scStepsHtml(['휴대폰으로 QR코드 스캔 → 화면 열기','로그인 화면 아래 <span class="sc-key">📱 Mobile 설치</span> 버튼 누르기','안내대로 따라 하면 홈 화면에 아이콘이 생깁니다']));
     _renderShortcutQR();
     return;
   }
@@ -1798,8 +1810,8 @@ async function addShortcutMobile(){
       '<span class="sc-key">홈 화면에 추가</span> (또는 <span class="sc-key">앱 설치</span>) 를 누르세요',
       '<span class="sc-key">추가</span> (또는 <span class="sc-key">설치</span>) → 홈 화면에 아이콘이 생깁니다'];
   }
-  _scModal('📱 휴대폰 홈 화면에 바로가기',
-    _scBrowserChip() + (_scCanOneClick()?_scNotReadyHtml():'') + _scStepsHtml(steps)
+  _scModal('📱 Mobile 설치',
+    _scBrowserChip() + _scFallbackHtml(steps)
     + (isIOS && br!=='safari' ? '<button class="btn" style="width:100%;margin-top:6px" onclick="copyShortcutUrl()">📋 주소 복사하기</button>' : ''));
 }
 
