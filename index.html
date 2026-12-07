@@ -1228,6 +1228,7 @@ async function doLogin() {
   if (!email || !pw) { if(errEl) errEl.textContent='이메일과 비밀번호를 입력하세요'; return; }
   if (btn) { btn.textContent='로그인 중...'; btn.disabled=true; }
   const _lockPerm = requestLockPermission();   // PC 화면 잠금 감지 권한 (클릭 순간에만 요청 가능)
+  requestNotifyPermission();                    // 실시간 알림 권한
   const { error } = await _supa.auth.signInWithPassword({ email, password:pw });
   if (error) {
     if (errEl) errEl.textContent = '이메일 또는 비밀번호가 올바르지 않습니다';
@@ -1286,6 +1287,7 @@ async function onSignedIn(user) {
     setTimeout(processDueNotifySchedules, 6000); // 예약 알림 발송
     if(!window._nsTimer) window._nsTimer=setInterval(processDueNotifySchedules, 60000);
     startIdleTimer(); // 로그인 유지/자동 로그아웃 정책 시작 (PC 잠금·10분 끊김·7일)
+    startRealtime();  // 실시간 알림 (새 신청 / 승인·반려)
   } catch(e) {
     console.error('onSignedIn 오류:', e);
     // 오류나도 앱은 표시
@@ -1295,6 +1297,7 @@ async function onSignedIn(user) {
 
 function onSignedOut() {
   stopIdleTimer();
+  stopRealtime();
   currentUser = null; currentEmp = null; isAdmin = false; isSuperAdmin = false; myPerms = {}; _ce = null; cardKind = null; cardAdminKind = 'personal';
   try { localStorage.removeItem(LS_CACHE); } catch(e) {} // 보안: 로그아웃 시 회사 데이터 캐시 삭제
   // 접기/펴기 버튼 숨김
@@ -1449,6 +1452,108 @@ function hideIdleWarning() {
 function keepSessionAlive() {
   _idleLastActive = Date.now();
   hideIdleWarning();
+}
+
+// ══════════════════════════════════════════════
+//  실시간 알림 (Supabase Realtime · requests 테이블)
+//  · 관리자: 새 신청 들어오면 알림 + 화면 자동 갱신
+//  · 직원: 내 신청이 승인/반려되면 알림
+//  · 앱(탭)이 열려 있고 로그인된 동안만 동작 (꺼져 있을 때는 추후 텔레그램 연동)
+// ══════════════════════════════════════════════
+let _rtChannel = null;
+let _rtDirty = false;          // 팝업 입력 중이라 화면 갱신을 미룬 상태
+let _rtUnseen = 0;             // 창이 안 보일 때 쌓인 알림 수 (탭 제목에 표시)
+const _RT_BASE_TITLE = document.title;
+const _RT_TYPE = {leave:'연차',ot:'특근',comp:'대휴',trip:'출장',outside:'외근',education:'외근(교육)'};
+const _RT_PAGES = ['requests','calendar','leave','ot','trip','overview','summer'];
+
+// 알림 권한 요청 (로그인 버튼 클릭 순간 등 사용자 동작 때)
+function requestNotifyPermission(){
+  try{ if('Notification' in window && Notification.permission==='default') Notification.requestPermission().catch(()=>{}); }catch(e){}
+}
+function _rtLabel(r){
+  let t=_RT_TYPE[r.type]||r.type;
+  if(r.type==='leave' && r.leaveType && r.leaveType!=='연차') t=r.leaveType;
+  if(r.type==='trip') t=(r.tripKind==='overseas'?'해외':'국내')+' 출장';
+  if(r.type==='outside' && /^\[교육\]/.test(r.reason||'')) t='외근(교육)';
+  const d=r.startDate||r.date||'';
+  return t+(d?' ('+fmt(d)+(r.endDate&&r.endDate!==d?'~'+fmt(r.endDate):'')+')':'');
+}
+// 알림 표시: 창이 안 보이면 Windows/브라우저 알림 + 항상 앱 안 토스트
+function _rtNotify(title, body, page){
+  showToast('🔔 '+title+' — '+body, 6000);
+  const hidden = document.hidden || !document.hasFocus();
+  if(hidden){ _rtUnseen++; document.title='('+_rtUnseen+') '+_RT_BASE_TITLE; }
+  try{
+    if(hidden && 'Notification' in window && Notification.permission==='granted'){
+      const n = new Notification(title, { body, icon: window.__JM_ICON192?'data:image/png;base64,'+window.__JM_ICON192:undefined, tag:'jm-'+Date.now() });
+      n.onclick = ()=>{ try{ window.focus(); }catch(e){} if(page) go(page); n.close(); };
+    }
+  }catch(e){ /* 휴대폰 크롬 등은 이 방식 알림 미지원 → 토스트만 */ }
+}
+function _rtClearUnseen(){ if(_rtUnseen){ _rtUnseen=0; document.title=_RT_BASE_TITLE; } }
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) _rtClearUnseen(); });
+window.addEventListener('focus', _rtClearUnseen);
+
+// 현재 화면 다시 그리기 (팝업이 열려 있으면 닫힐 때까지 미룸)
+function _rtRefresh(){
+  if(!_RT_PAGES.includes(currentPage)) return;
+  if(document.getElementById('modal-bg')?.classList.contains('show')){ _rtDirty=true; return; }
+  _rtDirty=false;
+  const fn={requests:renderRequests,calendar:renderCalendar,leave:renderLeave,ot:renderOT,trip:renderTrip,overview:renderOverview,summer:renderSummer}[currentPage];
+  try{ _keepScroll=true; fn&&fn(); }catch(e){ console.warn('실시간 갱신 실패:', e); }
+}
+
+function _rtHandle(payload){
+  try{
+    const ev=payload.eventType;
+    const me = currentEmp ? String(currentEmp.id) : '';
+    if(ev==='INSERT'){
+      // 내가 방금 저장한 건과 겹치지 않게 잠시 기다렸다가 처리
+      setTimeout(()=>{
+        const r=normalizeReq(payload.new);
+        if(r.status==='cancelled') return;
+        if(db.requests.some(x=>String(x.id)===String(r.id))) { _rtRefresh(); return; }  // 이미 화면에 있음 (내가 등록)
+        db.requests.unshift(r); saveAll();
+        if(isAdmin && r.status==='pending' && String(r.empId)!==me)
+          _rtNotify(ename(r.empId)+' — 새 신청', _rtLabel(r), 'requests');
+        _rtRefresh();
+      }, 1500);
+    } else if(ev==='UPDATE'){
+      const r=normalizeReq(payload.new);
+      const i=db.requests.findIndex(x=>String(x.id)===String(r.id));
+      const before = i>=0 ? db.requests[i] : null;
+      if(r.status==='cancelled'){ if(i>=0) db.requests.splice(i,1); saveAll(); _rtRefresh(); return; }
+      if(i>=0) db.requests[i]=Object.assign({}, before, r); else db.requests.unshift(r);
+      saveAll();
+      const decided = before && before.status==='pending' && (r.status==='approved'||r.status==='rejected');
+      const byMe = r.processedById && String(r.processedById)===me;
+      if(decided && !byMe){
+        if(String(r.empId)===me)   // 직원: 내 신청 결과
+          _rtNotify(r.status==='approved'?'✅ 신청 승인':'❌ 신청 반려', _rtLabel(r)+(r.processedBy?' · 처리: '+r.processedBy:''), null);
+        else if(isAdmin)           // 다른 관리자가 처리함
+          showToast('ℹ️ '+ename(r.empId)+' '+_rtLabel(r)+' — '+(r.processedBy||'다른 관리자')+'님이 '+(r.status==='approved'?'승인':'반려')+'했습니다', 4000);
+      }
+      _rtRefresh();
+    } else if(ev==='DELETE'){
+      const id=payload.old && payload.old.id; if(id==null) return;
+      const i=db.requests.findIndex(x=>String(x.id)===String(id));
+      if(i>=0){ db.requests.splice(i,1); saveAll(); _rtRefresh(); }
+    }
+  }catch(e){ console.warn('실시간 처리 오류:', e); }
+}
+
+function startRealtime(){
+  if(!_supa || _rtChannel) return;
+  try{
+    _rtChannel = _supa.channel('jm-requests')
+      .on('postgres_changes', { event:'*', schema:'public', table:'requests' }, _rtHandle)
+      .subscribe(st=>{ if(st==='SUBSCRIBED') console.log('🔔 실시간 알림 연결됨'); if(st==='CHANNEL_ERROR') console.warn('실시간 알림 연결 실패 — Supabase Realtime 설정 확인'); });
+  }catch(e){ console.warn('실시간 시작 실패:', e); _rtChannel=null; }
+}
+function stopRealtime(){
+  try{ if(_rtChannel && _supa) _supa.removeChannel(_rtChannel); }catch(e){}
+  _rtChannel=null; _rtClearUnseen();
 }
 
 // ══════════════════════════════════════════════
@@ -7063,6 +7168,7 @@ function closeModal(){
   box.classList.remove('modal-lg');
   if(_modalAC){ _modalAC.abort(); _modalAC=null; }
   box.innerHTML='';
+  if(typeof _rtDirty!=='undefined' && _rtDirty) setTimeout(_rtRefresh, 50);   // 팝업 중 미뤄둔 실시간 갱신
 }
 
 function openAddEmp(){
