@@ -6,6 +6,7 @@
 <title>JM근태관리</title>
 <!-- 앱 설치(PWA): 바탕화면·휴대폰 홈 화면에 아이콘으로 설치 -->
 <link rel="manifest" href="manifest.webmanifest">
+<script>/* 설치 이벤트를 최대한 일찍 잡아 둠 (바로가기 원클릭 설치용) */window.__bip=null;window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__bip=e;});window.addEventListener('appinstalled',function(){window.__bip=null;window.__appInstalled=true;});</script>
 <meta name="theme-color" content="#1e3a8a">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -199,6 +200,22 @@ tbody tr:hover td{background:var(--surface2)}
    · 입력칸 2칸 → 1칸, 넓은 표는 좌우로 밀어서 보기 */
 #mobile-tabbar{display:none}
 #sidebar-overlay.show{display:block !important}
+/* 근태 신청 통합 버튼 + 선택창 */
+.req-hub-btn{display:flex;align-items:center;justify-content:center;gap:6px;width:calc(100% - 12px);margin:4px 6px 12px;padding:11px 8px;border:none;border-radius:var(--radius);background:var(--accent);color:#fff;font-size:15px;font-weight:800;cursor:pointer;font-family:inherit;box-shadow:0 2px 6px rgba(37,99,235,.25)}
+.req-hub-btn:hover{filter:brightness(1.08)}
+.hub-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.hub-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:16px 6px;border-radius:12px;border:1.5px solid;cursor:pointer;font-family:inherit;background:#fff;min-height:104px;transition:transform .08s}
+.hub-tile:hover{transform:translateY(-2px)}
+.hub-tile:active{transform:scale(.97)}
+.hub-tile .ht-ic{font-size:28px;line-height:1}
+.hub-tile .ht-t{font-size:16px;font-weight:800}
+.hub-tile .ht-s{font-size:12px;font-weight:600;opacity:.85;text-align:center;line-height:1.3}
+@media(max-width:768px){
+  #mobile-tabbar .mtab-plus{color:var(--accent)}
+  #mobile-tabbar .mtab-plus .plus-circle{width:46px;height:46px;border-radius:50%;background:var(--accent);color:#fff;font-size:28px;font-weight:400;line-height:1;display:flex;align-items:center;justify-content:center;margin-top:-22px;margin-bottom:1px;border:3px solid var(--surface);box-shadow:0 2px 8px rgba(0,0,0,.18)}
+  .hub-tile{min-height:92px;padding:12px 4px}
+  .hub-tile .ht-ic{font-size:24px}
+}
 /* 로그인 화면 바로가기 버튼 */
 .login-sc-btn{display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 6px;border-radius:var(--radius);border:1px solid var(--accent);background:var(--accent-light);color:var(--accent);font-size:13px;font-weight:700;line-height:1.3;cursor:pointer;font-family:inherit;text-align:left}
 .login-sc-btn:hover{background:var(--accent);color:#fff}
@@ -249,6 +266,8 @@ tbody tr:hover td{background:var(--surface2)}
     </div>
   </div>
   <div class="nav-wrap">
+    <!-- 근태 신청 통합 버튼 (연차·대휴·특근·출장·외근) -->
+    <button type="button" class="req-hub-btn" onclick="openRequestHub()"><span style="font-size:18px;line-height:1">＋</span> 근태 신청</button>
     <div id="nav-sec-admin" class="nav-sec" style="display:none">관리자</div>
     <button id="nav-overview" class="nav-item" style="display:none" onclick="go('overview')"><span class="nav-icon">📊</span>전체 현황</button>
     <button class="nav-item" id="nav-requests" onclick="go('requests')" style="display:none"><span class="nav-icon">📋</span>승인</button>
@@ -1623,14 +1642,37 @@ function _scModal(title, bodyHtml){
 function _scBrowserChip(){
   return '<div style="display:inline-flex;align-items:center;gap:6px;font-size:12px;background:var(--accent-light);color:var(--accent);border-radius:20px;padding:3px 10px;margin-bottom:10px;font-weight:700">지금 사용 중: '+_BR_NAME[_detectBrowser()]+'</div>';
 }
+// 원클릭 설치: 브라우저가 준 설치 이벤트로 설치 창을 바로 띄움
+// (Chrome·Edge·웨일·삼성인터넷·안드로이드 Chrome 지원 / 아이폰·Firefox·Safari는 브라우저 정책상 불가)
+function _scCanOneClick(){
+  const br=_detectBrowser();
+  const isIOS=_isIOSDevice() || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+  return !isIOS && ['chrome','edge','whale','samsung','opera'].includes(br);
+}
 async function _scTryNativeInstall(){
-  if (!_deferredInstall) return false;
+  let ev = _deferredInstall || window.__bip;
+  // 페이지가 막 열린 직후면 이벤트가 조금 늦게 올 수 있어 최대 3초 기다림
+  if (!ev && _scCanOneClick()) {
+    showToast('⏳ 설치 준비 중…');
+    for (let i=0; i<15 && !ev; i++) { await new Promise(r=>setTimeout(r,200)); ev = _deferredInstall || window.__bip; }
+  }
+  if (!ev) return false;
   try {
-    _deferredInstall.prompt();
-    await _deferredInstall.userChoice;
+    ev.prompt();
+    const ch = await ev.userChoice;
+    if (ch && ch.outcome==='accepted') {
+      showToast('✅ 바로가기가 설치되었습니다');
+      const b=document.getElementById('login-shortcut-box'); if(b) b.style.display='none';
+    }
   } catch(e) {}
-  _deferredInstall = null; updateInstallButtons();
+  _deferredInstall = null; window.__bip = null; updateInstallButtons();
   return true;
+}
+// 원클릭이 되는 브라우저인데 이벤트가 없을 때 (이미 설치됨 / 사이트 설치정보 누락)
+function _scNotReadyHtml(){
+  return '<div style="font-size:14px;line-height:1.6;background:#fffbeb;border:1px solid #fde68a;border-radius:var(--radius);padding:10px 12px;margin-bottom:12px">'
+    +'이미 바로가기가 설치되어 있을 수 있어요. 바탕화면(홈 화면)이나 시작 메뉴에 <b>JM근태</b> 아이콘이 있는지 확인해 주세요.<br>'
+    +'<span style="font-size:13px;color:var(--text2)">없다면 아래 방법으로 만들 수 있습니다.</span></div>';
 }
 function copyShortcutUrl(){
   const u=_scUrl();
@@ -1680,7 +1722,7 @@ async function addShortcutPC(){
     : '<div style="font-size:12px;color:var(--text3);margin-top:4px">※ 이 방법으로 만든 바로가기는 PC의 <b>기본 브라우저</b>로 열립니다. 지금 브라우저로 열고 싶으면 Chrome·Edge·웨일에서 만들어 주세요.</div>';
 
   _scModal('🖥️ PC 바탕화면에 바로가기 만들기',
-    _scBrowserChip() + _scStepsHtml(steps) + tipInstallIcon);
+    _scBrowserChip() + (_scCanOneClick()?_scNotReadyHtml():'') + _scStepsHtml(steps) + tipInstallIcon);
 }
 
 // 📱 휴대폰 홈 화면 바로가기
@@ -1757,7 +1799,7 @@ async function addShortcutMobile(){
       '<span class="sc-key">추가</span> (또는 <span class="sc-key">설치</span>) → 홈 화면에 아이콘이 생깁니다'];
   }
   _scModal('📱 휴대폰 홈 화면에 바로가기',
-    _scBrowserChip() + _scStepsHtml(steps)
+    _scBrowserChip() + (_scCanOneClick()?_scNotReadyHtml():'') + _scStepsHtml(steps)
     + (isIOS && br!=='safari' ? '<button class="btn" style="width:100%;margin-top:6px" onclick="copyShortcutUrl()">📋 주소 복사하기</button>' : ''));
 }
 
@@ -5735,24 +5777,31 @@ function renderTrip(){
   const filt = r => canView(r) && String(r.year)===String(yr);
   const domestic  = db.requests.filter(r=>r.type==='trip'&&filt(r)&&r.tripKind!=='overseas').sort((a,b)=>b.id-a.id);
   const overseas  = db.requests.filter(r=>r.type==='trip'&&filt(r)&&r.tripKind==='overseas').sort((a,b)=>b.id-a.id);
-
-  // 외근: 신규 외근(outside) + 기존 교육(education) 기록을 함께 표시 (교육은 외근으로 통합)
-  // const educationR= db.requests.filter(r=>r.type==='education'&&filt(r)).sort((a,b)=>b.id-a.id);
+  // 외근: 신규 외근(outside) + 기존 교육(education) 기록 함께 표시 (교육은 외근으로 통합)
   const outsideR = db.requests.filter(r=>(r.type==='outside'||r.type==='education')&&filt(r)).sort((a,b)=>b.id-a.id);
+  const myEmpId = currentEmp ? currentEmp.id : null;
 
+  // 공통: 직원 칸 (이름 + 부서 작게)
+  const empCell = r => `<div class="name-cell">${av(r.empId,26)}<div style="line-height:1.25"><div>${ename(r.empId)}</div><div style="font-size:11px;color:var(--text3)">${edept(r.empId)}</div></div></div>`;
+  const period = r => {
+    const e = r.endDate||r.startDate;
+    return fmt(r.startDate) + (e!==r.startDate ? `<div style="font-size:12px;color:var(--text3)">~ ${fmt(e)}</div>` : '');
+  };
+
+  // 출장 행
   const mkTripRow=(r,isOverseas)=>`<tr class="${r.status==='pending'?'row-pending':''}">
-    <td><div class="name-cell">${av(r.empId)}<span>${ename(r.empId)}</span></div></td>
-    <td>${edept(r.empId)}</td><td>${fmt(r.startDate)}</td><td>${fmt(r.endDate||r.startDate)}</td>
-    <td>${r.dest||''}</td><td style="font-size:13px;color:var(--text2)">${r.reason}</td>
-    ${isOverseas?`<td>${r.allowance>0?'₩'+(+r.allowance).toLocaleString():'—'}</td>`:''}
+    <td>${empCell(r)}</td>
+    <td style="white-space:nowrap">${period(r)}</td>
+    <td><div style="font-weight:600">${r.dest||''}</div><div style="font-size:12px;color:var(--text2)">${r.reason||''}</div></td>
+    ${isOverseas?`<td style="white-space:nowrap">${r.allowance>0?'₩'+(+r.allowance).toLocaleString():'—'}</td>`:''}
     <td>${statusBadge(r.status)}</td>
     <td style="white-space:nowrap">
-      ${canEdit(r)?`<button class="btn btn-sm" onclick="openEditTrip(${r.id})">✏️</button>`:''}
-      ${canEdit(r)?`<button class="btn btn-sm btn-danger" style="margin-left:4px" onclick="delReq(${r.id},'trip')">삭제</button>`:''}
+      ${canEdit(r)?`<button class="btn btn-sm" onclick="openEditTrip(${r.id})" title="수정">✏️</button>`:''}
+      ${canEdit(r)?`<button class="btn btn-sm btn-danger" style="margin-left:3px" onclick="delReq(${r.id},'trip')">삭제</button>`:''}
     </td>
   </tr>`;
 
-  // 외근 행: 구분(외근/교육) · 기간(시간) · 장소 · 내용
+  // 외근 행
   const mkOutRow=r=>{
     const isEdu = r.type==='education' || /^\[교육\]/.test(r.reason||'');
     const kindB = isEdu
@@ -5761,84 +5810,79 @@ function renderTrip(){
     const tm = (r.startTime||r.endTime) ? `<div style="font-size:12px;color:var(--text3)">${r.startTime||''}~${r.endTime||''}</div>` : '';
     const txt = String(r.reason||'').replace(/^\[교육\]\s*/,'');
     return `<tr class="${r.status==='pending'?'row-pending':''}">
-    <td><div class="name-cell">${av(r.empId)}<span>${ename(r.empId)}</span></div></td>
-    <td>${edept(r.empId)}</td>
+    <td>${empCell(r)}</td>
     <td>${kindB}</td>
-    <td>${fmt(r.startDate)}${(r.endDate&&r.endDate!==r.startDate)?' ~ '+fmt(r.endDate):''}${tm}</td>
-    <td>${r.dest||''}</td>
-    <td style="font-size:13px;color:var(--text2)">${txt}</td>
+    <td style="white-space:nowrap">${fmt(r.startDate)}${(r.endDate&&r.endDate!==r.startDate)?' ~ '+fmt(r.endDate):''}${tm}</td>
+    <td><div style="font-weight:600">${r.dest||''}</div><div style="font-size:12px;color:var(--text2)">${txt}</div></td>
     <td>${statusBadge(r.status)}</td>
-    <td style="white-space:nowrap">
-      ${canEdit(r)?`<button class="btn btn-sm btn-danger" onclick="delReq(${r.id},'trip')">삭제</button>`:''}
-    </td>
+    <td style="white-space:nowrap">${canEdit(r)?`<button class="btn btn-sm btn-danger" onclick="delReq(${r.id},'trip')">삭제</button>`:''}</td>
   </tr>`;
   };
 
-  // 현황 집계
-  const myEmpId = currentEmp ? currentEmp.id : null;
-  const domCnt = domestic.length;
-  const seaCnt = overseas.length;
-  const outCnt = outsideR.length;
-
-  const secHead = (icon,title,color,desc) => `
-    <div style="display:flex;align-items:center;gap:10px;margin:18px 0 10px;padding-bottom:8px;border-bottom:2px solid ${color}">
+  // 단(컬럼) 머리
+  const colHead = (icon,title,color,cnt,btns) => `
+    <div class="tw-colhead" style="border-bottom-color:${color}">
       <span style="font-size:20px">${icon}</span>
       <span style="font-size:17px;font-weight:800;color:${color}">${title}</span>
-      <span style="font-size:13px;color:var(--text3)">${desc}</span>
+      <span style="font-size:13px;color:var(--text3);font-weight:600">${cnt}건</span>
+      <div style="margin-left:auto;display:flex;gap:6px">${btns}</div>
+    </div>`;
+  const subHead = (title,cnt,searchId,tableId,btn) => `
+    <div class="card-title" style="font-size:15px">${title} <span style="color:var(--text3);font-weight:600;font-size:13px">(${cnt}건)</span>
+      <div style="display:flex;align-items:center;gap:8px;margin-left:auto">${adminSearchInput(searchId,tableId)}${btn}</div>
     </div>`;
 
   setContent(`
-    ${secHead('✈️','출장','var(--trip)','숙박·장거리 이동이 있는 업무 (국내 / 해외)')}
-    <div class="stats-row" style="grid-template-columns:repeat(2,1fr);margin-bottom:12px">
-      <div class="stat-card" style="position:relative">
-        <div class="stat-label">🇰🇷 국내 출장</div><div class="stat-val">${domCnt}건</div>
-        <button class="btn btn-primary btn-sm" style="position:absolute;top:10px;right:10px;font-size:13px" onclick="openAddTrip('domestic',${myEmpId||''})">+ 신청</button>
-      </div>
-      <div class="stat-card" style="position:relative">
-        <div class="stat-label">🌏 해외 출장</div><div class="stat-val">${seaCnt}건</div>
-        <button class="btn btn-primary btn-sm" style="position:absolute;top:10px;right:10px;font-size:13px" onclick="openAddTrip('overseas',${myEmpId||''})">+ 신청</button>
-      </div>
-    </div>
-    <div class="card">
-      <div class="card-title">🇰🇷 국내 출장 (${domCnt}건)
-        <div style="display:flex;align-items:center;gap:8px;margin-left:auto">
-          ${adminSearchInput("trip-dom-search","trip-dom-table")}
-          <button class="btn btn-primary btn-sm" onclick="openAddTrip('domestic',${myEmpId||''})">+ 신청</button>
+    <style>
+      .tw-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+      .tw-col{background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-lg,12px);padding:12px}
+      .tw-col .card{margin-bottom:12px}
+      .tw-col .card:last-child{margin-bottom:0}
+      .tw-colhead{display:flex;align-items:center;gap:8px;padding:2px 4px 10px;margin-bottom:12px;border-bottom:3px solid}
+      .tw-col table th,.tw-col table td{padding-left:8px;padding-right:8px}
+      @media(max-width:1100px){.tw-cols{grid-template-columns:minmax(0,1fr)}}
+    </style>
+    <div class="tw-cols">
+      <!-- 왼쪽 단: 외근 (교육 포함) -->
+      <div class="tw-col">
+        ${colHead('🚗','외근','#0e7490',outsideR.length,
+          `<button class="btn btn-primary btn-sm" onclick="openAddOutside(${myEmpId||''})">+ 외근 신청</button>`)}
+        <div style="font-size:12px;color:var(--text3);margin:-4px 4px 10px">회사 밖에서 하는 당일 업무 · 교육 포함</div>
+        <div class="card">
+          ${subHead('🚗 외근 · 📚 교육',outsideR.length,'out-search','out-table','')}
+          <div class="table-wrap"><table id="out-table">
+            <thead><tr><th>직원</th><th>구분</th><th>일시</th><th>장소 · 내용</th><th>상태</th><th></th></tr></thead>
+            <tbody>${outsideR.map(mkOutRow).join('')||emptyRow(6,'내역 없음')}</tbody>
+          </table></div>
         </div>
       </div>
-      <div class="table-wrap"><table id="trip-dom-table">
-        <thead><tr><th>직원</th><th>부서</th><th>출발일</th><th>복귀일</th><th>목적지</th><th>목적</th><th>상태</th><th></th></tr></thead>
-        <tbody>${domestic.map(r=>mkTripRow(r,false)).join('')||emptyRow(8,'내역 없음')}</tbody>
-      </table></div>
-    </div>
-    <div class="card" style="margin-top:4px">
-      <div class="card-title">🌏 해외 출장 (${seaCnt}건)
-        <div style="display:flex;align-items:center;gap:8px;margin-left:auto">
-          ${adminSearchInput("trip-sea-search","trip-sea-table")}
-          <button class="btn btn-primary btn-sm" onclick="openAddTrip('overseas',${myEmpId||''})">+ 신청</button>
-        </div>
-      </div>
-      <div class="info-bar" style="background:#fff8e6;border:1px solid #fcd34d;color:#92400e">
-        💡 해외 출장 수당은 경영상황에 따라 지급될 수 있으며, 확정 전까지 예정 금액으로 기재해 주세요.
-      </div>
-      <div class="table-wrap"><table id="trip-sea-table">
-        <thead><tr><th>직원</th><th>부서</th><th>출발일</th><th>복귀일</th><th>목적지</th><th>목적</th><th>수당(예정)</th><th>상태</th><th></th></tr></thead>
-        <tbody>${overseas.map(r=>mkTripRow(r,true)).join('')||emptyRow(9,'내역 없음')}</tbody>
-      </table></div>
-    </div>
 
-    ${secHead('🚗','외근','#0e7490','회사 밖에서 하는 당일 업무 · 교육 포함')}
-    <div class="card">
-      <div class="card-title">🚗 외근 (${outCnt}건)
-        <div style="display:flex;align-items:center;gap:8px;margin-left:auto">
-          ${adminSearchInput("out-search","out-table")}
-          <button class="btn btn-primary btn-sm" onclick="openAddOutside(${myEmpId||''})">+ 외근 신청</button>
+      <!-- 오른쪽 단: 출장 (국내 / 해외) -->
+      <div class="tw-col">
+        ${colHead('✈️','출장','var(--trip)',domestic.length+overseas.length,
+          `<button class="btn btn-primary btn-sm" onclick="openAddTrip('domestic',${myEmpId||''})">+ 국내</button>
+           <button class="btn btn-primary btn-sm" onclick="openAddTrip('overseas',${myEmpId||''})">+ 해외</button>`)}
+        <div style="font-size:12px;color:var(--text3);margin:-4px 4px 10px">숙박·장거리 이동이 있는 업무</div>
+        <div class="card">
+          ${subHead('🇰🇷 국내 출장',domestic.length,'trip-dom-search','trip-dom-table',
+            `<button class="btn btn-sm" onclick="openAddTrip('domestic',${myEmpId||''})">+ 신청</button>`)}
+          <div class="table-wrap"><table id="trip-dom-table">
+            <thead><tr><th>직원</th><th>기간</th><th>목적지 · 목적</th><th>상태</th><th></th></tr></thead>
+            <tbody>${domestic.map(r=>mkTripRow(r,false)).join('')||emptyRow(5,'내역 없음')}</tbody>
+          </table></div>
+        </div>
+        <div class="card">
+          ${subHead('🌏 해외 출장',overseas.length,'trip-sea-search','trip-sea-table',
+            `<button class="btn btn-sm" onclick="openAddTrip('overseas',${myEmpId||''})">+ 신청</button>`)}
+          <div class="info-bar" style="background:#fff8e6;border:1px solid #fcd34d;color:#92400e;font-size:12px">
+            💡 해외 출장 수당은 경영상황에 따라 지급될 수 있으며, 확정 전까지 예정 금액으로 기재해 주세요.
+          </div>
+          <div class="table-wrap"><table id="trip-sea-table">
+            <thead><tr><th>직원</th><th>기간</th><th>목적지 · 목적</th><th>수당(예정)</th><th>상태</th><th></th></tr></thead>
+            <tbody>${overseas.map(r=>mkTripRow(r,true)).join('')||emptyRow(6,'내역 없음')}</tbody>
+          </table></div>
         </div>
       </div>
-      <div class="table-wrap"><table id="out-table">
-        <thead><tr><th>직원</th><th>부서</th><th>구분</th><th>일시</th><th>장소</th><th>내용</th><th>상태</th><th></th></tr></thead>
-        <tbody>${outsideR.map(mkOutRow).join('')||emptyRow(8,'내역 없음')}</tbody>
-      </table></div>
     </div>
   `);
 }
@@ -5978,6 +6022,68 @@ async function saveEducation(empId) {
   closeModal(); renderTrip();
 }
 */
+
+// ── 근태 신청 통합 선택창 ──
+// PC: 사이드바 맨 위 [＋ 근태 신청] / 모바일: 하단 탭바 가운데 [＋]
+function _hubTile(ic,t,sub,bg,bd,fg,onclick){
+  return `<button type="button" class="hub-tile" style="background:${bg};border-color:${bd};color:${fg}" onclick="${onclick}">
+    <span class="ht-ic">${ic}</span><span class="ht-t">${t}</span><span class="ht-s">${sub}</span></button>`;
+}
+function _hubLeaveSub(){
+  try {
+    if (!currentEmp) return '반차·외출 포함';
+    const h = getLeaveRemain(currentEmp.id, currentYear);
+    if (typeof h==='number' && isFinite(h)) return '잔여 '+(Math.round(h/8*10)/10)+'일';
+  } catch(e) {}
+  return '반차·외출 포함';
+}
+function openRequestHub(step){
+  if (typeof closeSidebarIfOpen==='function') { try{ closeSidebarIfOpen(); }catch(e){} }
+  const me = currentEmp ? currentEmp.id : '';
+  if (step==='trip') {
+    openModal(`<div class="modal-title">✈️ 출장 신청 — 어디로 가시나요?</div>
+      <div class="hub-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+        ${_hubTile('🇰🇷','국내 출장','숙박·장거리 이동','#f5f3ff','#c4b5fd','#5b21b6',`closeModal();openAddTrip('domestic',${me||"''"})`)}
+        ${_hubTile('🌏','해외 출장','수당(예정) 기재','#f5f3ff','#c4b5fd','#5b21b6',`closeModal();openAddTrip('overseas',${me||"''"})`)}
+      </div>
+      <div class="modal-footer"><button class="btn" onclick="openRequestHub()">← 뒤로</button><button class="btn" onclick="closeModal()">닫기</button></div>`);
+    return;
+  }
+  openModal(`<div class="modal-title">무엇을 신청할까요?</div>
+    <div class="hub-grid">
+      ${_hubTile('🏖️','연차',_hubLeaveSub(),'#f0fdf4','#86efac','#166534','closeModal();openAddLeave()')}
+      ${_hubTile('🔄','대휴','특근 시간으로 쉬기','#fdf2f8','#f9a8d4','#9d174d',`closeModal();openAddComp(${me||"''"})`)}
+      ${_hubTile('⏰','특근','휴일·연장 근무','#fffbeb','#fcd34d','#92400e',`closeModal();openAddOT(${me||"''"})`)}
+      ${_hubTile('✈️','출장','국내 · 해외','#f5f3ff','#c4b5fd','#5b21b6',"openRequestHub('trip')")}
+      ${_hubTile('🚗','외근','교육 포함','#ecfeff','#67e8f9','#155e75',`closeModal();openAddOutside(${me||"''"})`)}
+      ${_hubTile('📋','내 신청 현황','승인 대기 · 완료','#ffffff','var(--border2)','var(--text2)','openMyRequestStatus()')}
+    </div>
+    <div class="modal-footer"><button class="btn" onclick="closeModal()">닫기</button></div>`);
+}
+// 내 신청 현황 (올해, 최신순)
+function openMyRequestStatus(){
+  if (!currentEmp) { showToast('로그인 정보가 없습니다'); return; }
+  const tl = {leave:'연차',ot:'특근',comp:'대휴',trip:'출장',outside:'외근',education:'외근(교육)'};
+  const mine = db.requests.filter(r=>String(r.empId)===String(currentEmp.id) && String(r.year)===String(currentYear))
+    .sort((a,b)=>String(b.startDate||'').localeCompare(String(a.startDate||'')) || b.id-a.id);
+  const pend = mine.filter(r=>r.status==='pending').length;
+  const rows = mine.slice(0,40).map(r=>{
+    let t = tl[r.type]||r.type;
+    if (r.type==='leave' && r.leaveType && r.leaveType!=='연차') t = r.leaveType;
+    if (r.type==='trip') t = r.tripKind==='overseas'?'해외 출장':'국내 출장';
+    if (r.type==='outside' && /^\[교육\]/.test(r.reason||'')) t='외근(교육)';
+    const e = r.endDate||r.startDate;
+    return `<tr><td style="white-space:nowrap;font-weight:600">${t}</td>
+      <td style="white-space:nowrap">${fmt(r.startDate)}${e&&e!==r.startDate?' ~ '+fmt(e):''}</td>
+      <td>${statusBadge(r.status)}</td></tr>`;
+  }).join('');
+  openModal(`<div class="modal-title">📋 ${currentYear}년 내 신청 현황 <span style="font-size:13px;color:var(--text3);font-weight:600;margin-left:6px">승인 대기 ${pend}건</span></div>
+    <div style="max-height:60vh;overflow-y:auto"><div class="table-wrap"><table>
+      <thead><tr><th>구분</th><th>일자</th><th>상태</th></tr></thead>
+      <tbody>${rows||emptyRow(3,'올해 신청 내역이 없습니다')}</tbody>
+    </table></div></div>
+    <div class="modal-footer"><button class="btn" onclick="openRequestHub()">← 신청하기</button><button class="btn btn-primary" onclick="closeModal()">닫기</button></div>`);
+}
 
 // ─ 8. 생일/기념일 ──────────────────────────
 function renderBday(){
@@ -11466,6 +11572,9 @@ if (initSupabase()) {
   </button>
   <button onclick="go('leave')" id="mtab-leave">
     <span class="tab-icon">🏖️</span>연차
+  </button>
+  <button onclick="openRequestHub()" id="mtab-plus" class="mtab-plus" aria-label="근태 신청">
+    <span class="plus-circle">＋</span>신청
   </button>
   <button onclick="go('ot')" id="mtab-ot">
     <span class="tab-icon">⏰</span>특근/대휴
