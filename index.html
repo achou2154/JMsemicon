@@ -115,6 +115,9 @@ tbody tr:hover td{background:var(--surface2)}
 .badge-ot{background:var(--ot-bg);color:var(--ot)}
 .badge-trip{background:var(--trip-bg);color:var(--trip)}
 .badge-comp{background:var(--comp-bg);color:var(--comp)}
+.badge-half-am{background:#ffedd5;color:#c2410c;font-weight:700}
+.badge-half-pm{background:#fce7f3;color:#be185d;font-weight:700}
+.badge-short{background:#e0f2fe;color:#0369a1;font-weight:700}
 .badge-bday{background:var(--bday-bg);color:var(--bday)}
 .badge-health{background:var(--health-bg);color:var(--health)}
 .badge-ok{background:var(--ok-bg);color:var(--ok)}
@@ -584,6 +587,8 @@ async function loadAllData() {
     db.employees  = (emp.data    || []).map(normalizeEmp);
     db.leaveAlloc = (la.data     || []).map(normalizeLa);
     db.requests   = (req.data    || []).map(normalizeReq);
+    // 처리자 기록 칸(processed_by 등)이 DB에 아직 없으면 표시해 둠 → 승인 화면에 안내
+    window._procColsMissing = !!(req.data && req.data.length && !('processed_by' in req.data[0]));
     db.events     = (ev.data     || []).map(normalizeEv);
     db.health     = (health.data || []).map(normalizeHealth);
     try {
@@ -5573,12 +5578,26 @@ function renderRequests(){
   const rows=list.map(r=>{
     const e=eid(r.empId);
     let tl='',det='';
-    if(r.type==='leave'){tl=badge('연차','leave');det=`${fmt(r.startDate)}${r.endDate&&r.endDate!==r.startDate?' ~ '+fmt(r.endDate):''} / ${r.leaveType} (${r.hours}h)`;}
+    // 시간 표시 (출장·외근·반차·외출 등)
+    const _tm = (r.startTime||r.endTime) ? ` <span style="color:var(--accent);font-weight:600;white-space:nowrap">${r.startTime||''}~${r.endTime||''}</span>` : '';
+    if(r.type==='leave'){
+      if(r.leaveType==='반차'){
+        const _pm = r.startTime ? r.startTime >= '12:00' : false;
+        tl = r.startTime ? badge(_pm?'반차 · 오후':'반차 · 오전', _pm?'half-pm':'half-am') : badge('반차','half-am');
+        det=`${fmt(r.startDate)} / <b>${r.startTime?(_pm?'오후':'오전')+' 반차':'반차'}</b>${_tm} (${r.hours}h)`;
+      } else if(r.leaveType==='외출'||r.leaveType==='시간연차'){
+        tl=badge(r.leaveType,'short');
+        det=`${fmt(r.startDate)} / ${r.leaveType}${_tm} (${r.hours}h)`;
+      } else {
+        tl=badge(r.leaveType&&r.leaveType!=='연차'?r.leaveType:'연차','leave');
+        det=`${fmt(r.startDate)}${r.endDate&&r.endDate!==r.startDate?' ~ '+fmt(r.endDate):''} / ${r.leaveType} (${r.hours}h)`;
+      }
+    }
     else if(r.type==='ot'){tl=r.transReqPending?badge('교통비전환신청','warn'):badge('특근','ot');det=`${fmt(r.date)} / ${r.otType} ${r.hours}h${r.transReqPending?' → 교통비 ₩'+((+r.hours)*TRANSPORT_RATE).toLocaleString()+' 전환신청':' → 대휴 '+calcComp(r.hours,r.otType)+'h'}`;}
-    else if(r.type==='trip'){tl=badge('출장','trip');det=`${fmt(r.startDate)} ~ ${fmt(r.endDate)} / ${r.dest}`;}
+    else if(r.type==='trip'){tl=badge(r.tripKind==='overseas'?'해외출장':'출장','trip');det=`${fmt(r.startDate)}${r.endDate&&r.endDate!==r.startDate?' ~ '+fmt(r.endDate):''}${_tm} / ${r.dest||''}`;}
     else if(r.type==='comp'){tl=badge('대체휴무','comp');det=`${fmt(r.startDate)} / ${r.hours}h`;}
-    else if(r.type==='outside'){tl=badge('외근','trip');det=`${fmt(r.startDate)}${r.endDate&&r.endDate!==r.startDate?' ~ '+fmt(r.endDate):''}${r.dest?' @'+r.dest:''} / ${r.reason||''}`;}
-    else if(r.type==='education'){tl=badge('외근(교육)','trip');det=`${fmt(r.startDate)}${r.endDate&&r.endDate!==r.startDate?' ~ '+fmt(r.endDate):''} / ${r.reason||''}`;}
+    else if(r.type==='outside'){tl=badge(/^\[교육\]/.test(r.reason||'')?'외근(교육)':'외근','trip');det=`${fmt(r.startDate)}${r.endDate&&r.endDate!==r.startDate?' ~ '+fmt(r.endDate):''}${_tm}${r.dest?' @'+r.dest:''} / ${String(r.reason||'').replace(/^\[교육\]\s*/,'')}`;}
+    else if(r.type==='education'){tl=badge('외근(교육)','trip');det=`${fmt(r.startDate)}${r.endDate&&r.endDate!==r.startDate?' ~ '+fmt(r.endDate):''}${_tm} / ${r.reason||''}`;}
     const canA=isAdmin&&(r.status==='pending'||r.transReqPending);
     const canE=canEdit(r);
     return`<tr class="${r.status==='pending'?'row-pending':''}">
@@ -5615,6 +5634,8 @@ function renderRequests(){
         <button class="btn btn-primary btn-sm" onclick="openAddRequest()">+ 신청하기</button>
       </div>
     </div>
+    ${isAdmin&&window._procColsMissing?`<div class="info-bar" style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;margin-bottom:10px">
+      ⚠️ <b>처리자 기록 칸이 DB에 없어 승인·반려한 사람이 저장되지 않고 있습니다.</b> Supabase SQL Editor에서 근태프로그램 <b>supabase 폴더</b>의 <code>requests_처리자컬럼추가_261207.sql</code>을 실행해 주세요.</div>`:''}
     <div class="card">
       <div class="table-wrap"><table id="req-table">
         <thead><tr><th>직원</th><th>부서</th><th>유형</th><th>내용</th><th>사유</th><th>추가 수신인</th><th>신청일</th><th>상태 · 처리자</th><th>처리</th></tr></thead>
