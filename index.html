@@ -664,7 +664,8 @@ function normalizeReq(r) {
     dest:r.dest||'', tripKind:r.trip_kind||'', allowance:r.allowance||0,
     transReqPending:r.trans_req_pending||false,
     startTime:r.start_time||'', endTime:r.end_time||'',
-    processedBy:r.processed_by||'', processedById:r.processed_by_id||'', processedAt:r.processed_at||'' };
+    processedBy:r.processed_by||'', processedById:r.processed_by_id||'', processedAt:r.processed_at||'',
+    createdAt:r.created_at||'' };
 }
 function normalizeEv(r) {
   return { id:r.id, empId:r.emp_id??null, type:r.type, name:r.name,
@@ -1283,6 +1284,7 @@ async function onSignedIn(user) {
     currentPage = 'calendar';
     go('calendar');
     setTimeout(checkAndShowAlerts, 2500);
+    setTimeout(checkMissedAlerts, 3000);   // 로그아웃 중 도착한 알림
     setTimeout(checkVehicleAlertPopup, 4000); // 차량 만기 알림
     setTimeout(processDueNotifySchedules, 6000); // 예약 알림 발송
     if(!window._nsTimer) window._nsTimer=setInterval(processDueNotifySchedules, 60000);
@@ -1298,6 +1300,8 @@ async function onSignedIn(user) {
 function onSignedOut() {
   stopIdleTimer();
   stopRealtime();
+  _missedChecked = false;
+  document.getElementById('missed-panel')?.remove();
   currentUser = null; currentEmp = null; isAdmin = false; isSuperAdmin = false; myPerms = {}; _ce = null; cardKind = null; cardAdminKind = 'personal';
   try { localStorage.removeItem(LS_CACHE); } catch(e) {} // 보안: 로그아웃 시 회사 데이터 캐시 삭제
   // 접기/펴기 버튼 숨김
@@ -1334,7 +1338,7 @@ function _idleTouch() {
   if (_idleWarnShown) return;   // 경고 팝업 중엔 '계속 사용하기'로만 해제
   _idleLastActive = Date.now();
 }
-function _beat(){ try{ localStorage.setItem(LS_ALIVE, String(Date.now())); }catch(e){} }
+function _beat(){ try{ localStorage.setItem(LS_ALIVE, String(Date.now())); }catch(e){} try{ _rtMarkSeen(); }catch(e){} }
 
 // 페이지를 열 때: 저장된 로그인을 이어 써도 되는지 판단 (안 되면 세션 삭제 → 로그인 화면)
 function _sessionResumeAllowed(){
@@ -1395,9 +1399,24 @@ function stopIdleTimer() {
   hideIdleWarning();
 }
 
+// ── 해가 바뀌는 순간(12/31 → 1/1) 앱이 켜져 있어도 자동으로 새 연도로 전환 ──
+let _bootYear = new Date().getFullYear();
+function _checkYearRollover(){
+  const y = new Date().getFullYear();
+  if (y === _bootYear) return;
+  const old = _bootYear; _bootYear = y;
+  calYear = y; calMonth = new Date().getMonth()+1;
+  const d = _calcDefaultCardYM(); if (currentPage!=='card') { cardYear = d.y; currentMonth = d.m; }
+  if (currentYear === old) {               // 올해를 보고 있던 경우만 새해로 이동
+    if (currentPage==='card' && _ce && _ce.dirty) { currentYear = y; buildYearSel(); }
+    else { currentYear = y; buildYearSel(); if (!document.getElementById('modal-bg')?.classList.contains('show')) go(currentPage); }
+  }
+  showToast('🎉 '+y+'년이 되었습니다 — 연도가 자동으로 바뀌었습니다', 5000);
+}
 function _idleTick() {
   if (!currentUser) return;
   const now = Date.now();
+  if (now % 60000 < 1000) _checkYearRollover();
   // 타이머가 10분 넘게 멈춰 있었다 = PC 절전 / 폰 백그라운드 → 로그아웃
   if (now - _lastTick > SESSION_GAP_MS) { _doIdleLogout('gap'); return; }
   _lastTick = now;
@@ -1422,6 +1441,7 @@ function _idleCheckNow() {
 }
 
 function _doIdleLogout(why) {
+  try{ _rtMarkSeen(); }catch(e){}
   try{ localStorage.setItem(LS_LOGOUT_WHY, why||'idle'); localStorage.removeItem(LS_ALIVE); localStorage.removeItem(LS_LOGIN_AT); }catch(e){}
   stopIdleTimer();
   if (_supa) _supa.auth.signOut({ scope: 'local' });   // 이 기기만 로그아웃 (다른 기기 로그인은 유지)
@@ -1554,6 +1574,63 @@ function startRealtime(){
 function stopRealtime(){
   try{ if(_rtChannel && _supa) _supa.removeChannel(_rtChannel); }catch(e){}
   _rtChannel=null; _rtClearUnseen();
+}
+
+// ── 로그아웃 중 도착한 알림 (다시 로그인하면 모아서 보여줌) ──
+// 이 기기에서 마지막으로 접속해 있던 시각을 저장해 두고, 그 이후 생긴 일을 로그인 직후 표시
+function _seenKey(){ return 'jm_seen_' + ((currentUser && currentUser.email) || 'x'); }
+let _missedChecked = false;   // 로그인 직후 확인 전에는 '마지막 접속시각'을 덮어쓰지 않음
+function _rtMarkSeen(){ if(!_missedChecked) return; try{ if(currentUser) localStorage.setItem(_seenKey(), String(Date.now())); }catch(e){} }
+function _reqCreatedMs(r){
+  if (r.createdAt) { const t = Date.parse(r.createdAt); if (!isNaN(t)) return t; }
+  return r.reqDate ? Date.parse(r.reqDate + 'T23:59:59+09:00') : 0;   // 등록시각이 없으면 신청일 기준
+}
+function checkMissedAlerts(){
+  if (!currentUser) return;
+  let last = 0; try{ last = +localStorage.getItem(_seenKey()) || 0; }catch(e){}
+  if (!last) last = Date.now() - 24*3600*1000;   // 이 기기 첫 접속: 최근 24시간
+  const me = currentEmp ? String(currentEmp.id) : '';
+  const items = [];
+  if (isAdmin) {
+    db.requests.filter(r => r.status==='pending' && String(r.empId)!==me && _reqCreatedMs(r) > last)
+      .sort((a,b)=>_reqCreatedMs(b)-_reqCreatedMs(a))
+      .forEach(r => items.push({ ic:'🔔', t:`${ename(r.empId)} — 새 신청`, s:_rtLabel(r), page:'requests' }));
+  }
+  if (me) {
+    db.requests.filter(r => String(r.empId)===me && (r.status==='approved'||r.status==='rejected') && r.processedAt && Date.parse(r.processedAt) > last && String(r.processedById)!==me)
+      .sort((a,b)=>Date.parse(b.processedAt)-Date.parse(a.processedAt))
+      .forEach(r => items.push({ ic: r.status==='approved'?'✅':'❌', t: r.status==='approved'?'신청 승인':'신청 반려', s:_rtLabel(r)+(r.processedBy?' · 처리: '+r.processedBy:''), page:null }));
+  }
+  const pendAll = isAdmin ? db.requests.filter(r=>r.status==='pending' && String(r.year)===String(currentYear)).length : 0;
+  _missedChecked = true; _rtMarkSeen();
+  if (!items.length) return;
+  showMissedPanel(items, pendAll);
+}
+function showMissedPanel(items, pendAll){
+  document.getElementById('missed-panel')?.remove();
+  const box = document.createElement('div');
+  box.id = 'missed-panel';
+  box.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:90;width:min(380px,calc(100vw - 24px));max-height:60vh;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border2);border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.18);overflow:hidden;font-family:inherit';
+  const rows = items.slice(0,15).map(it => `
+    <div style="display:flex;gap:10px;padding:9px 14px;border-top:1px solid var(--border);${it.page?'cursor:pointer':''}" ${it.page?`onclick="document.getElementById('missed-panel')?.remove();go('${it.page}')"`:''}>
+      <span style="font-size:18px;line-height:1.3">${it.ic}</span>
+      <div style="min-width:0"><div style="font-size:14px;font-weight:700">${it.t}</div><div style="font-size:12px;color:var(--text2)">${it.s}</div></div>
+    </div>`).join('');
+  box.innerHTML = `
+    <div style="display:flex;align-items:center;gap:8px;padding:12px 14px;background:var(--accent-light)">
+      <span style="font-size:15px;font-weight:800;color:var(--accent)">🔔 로그아웃 중 도착한 알림 ${items.length}건</span>
+      <button onclick="document.getElementById('missed-panel')?.remove()" style="margin-left:auto;border:none;background:none;font-size:18px;cursor:pointer;color:var(--text2)" aria-label="닫기">✕</button>
+    </div>
+    <div style="overflow-y:auto">${rows}${items.length>15?`<div style="padding:8px 14px;font-size:12px;color:var(--text3);border-top:1px solid var(--border)">외 ${items.length-15}건</div>`:''}</div>
+    ${pendAll?`<div style="padding:10px 14px;border-top:1px solid var(--border);display:flex;align-items:center;gap:8px">
+      <span style="font-size:13px;color:var(--text2)">현재 승인 대기 <b>${pendAll}건</b></span>
+      <button class="btn btn-primary btn-sm" style="margin-left:auto" onclick="document.getElementById('missed-panel')?.remove();go('requests')">승인 화면으로</button></div>`:''}`;
+  document.body.appendChild(box);
+  // 창이 안 보이는 상태면 Windows 알림도 한 번
+  try{
+    if((document.hidden||!document.hasFocus()) && 'Notification' in window && Notification.permission==='granted')
+      new Notification('로그아웃 중 도착한 알림 '+items.length+'건', { body: items.slice(0,3).map(i=>i.t+' · '+i.s).join('\n'), icon: window.__JM_ICON192?'data:image/png;base64,'+window.__JM_ICON192:undefined });
+  }catch(e){}
 }
 
 // ══════════════════════════════════════════════
@@ -2071,6 +2148,13 @@ function getLeavePeriod(year) {
 function leaveYearOf(startDate, fallback) {
   return startDate ? Number(String(startDate).slice(0,4)) : fallback;
 }
+// 모든 신청(연차·특근·대휴·출장·외근)의 귀속연도 = 날짜의 연도
+// (상단 연도 선택값이 아니라 실제 날짜 기준 → 12월에 1월 건을 신청해도 2027년으로 들어감)
+function reqYearOf(r, fallback) {
+  const d = r && (r.startDate || r.date);
+  const y = d ? Number(String(d).slice(0,4)) : NaN;
+  return (y >= 2000 && y <= 2100) ? y : (fallback || currentYear);
+}
 
 function getLeavePctInPeriod(empId, year) {
   // 1/1~12/31 기간 내 사용한 연차만 계산
@@ -2384,7 +2468,7 @@ function showToast(msg, dur=2400) {
 function toggleAdmin() {
   // Supabase 버전에서는 로그아웃으로 동작
   if (confirm('로그아웃 하시겠습니까?')) {
-    try{ localStorage.removeItem('jm_alive'); localStorage.removeItem('jm_login_at'); }catch(e){}
+    try{ _rtMarkSeen(); localStorage.removeItem('jm_alive'); localStorage.removeItem('jm_login_at'); }catch(e){}
     _supa.auth.signOut({ scope: 'local' });   // 이 기기만 로그아웃 (휴대폰 등 다른 기기는 유지)
   }
 }
@@ -7371,8 +7455,9 @@ function checkLeaveOverlap(empId, startDate, endDate) {
 
 // 신청 객체 → DB row 변환
 function reqToDb(r) {
+  r.year = reqYearOf(r, r.year);   // 날짜 기준 귀속연도 (수정으로 날짜가 해를 넘어가도 맞춰짐)
   return {
-    type:r.type, emp_id:r.empId, status:'pending', year:(r.type==='leave'&&r.startDate)?leaveYearOf(r.startDate,r.year):r.year,
+    type:r.type, emp_id:r.empId, status:'pending', year:r.year,
     reason:r.reason||'', substitute:r.substitute||'', req_date:r.reqDate||todayStr(),
     start_date:r.startDate||null, end_date:r.endDate||null,
     leave_type:r.leaveType||null, hours:r.hours||null,
@@ -7912,8 +7997,8 @@ async function saveOT(){
   const hours=parseInt(document.getElementById('f-hours').value)||4;
   const reason=document.getElementById('f-reason')?.value||'';
   const _substitute=ccReadValidated(); if(_substitute===null) return; // 추가 수신인 (선택)
-  const _r={id:nextId++,type:'ot',empId,status:'pending',year:currentYear,date:d,otType,hours,reason,reqDate:todayStr(),useTransport,substitute:_substitute};
-  const dbRow={type:'ot',emp_id:empId,status:'pending',year:currentYear,date:d,ot_type:otType,hours,reason,req_date:todayStr(),use_transport:useTransport};
+  const _r={id:nextId++,type:'ot',empId,status:'pending',year:leaveYearOf(d,currentYear),date:d,otType,hours,reason,reqDate:todayStr(),useTransport,substitute:_substitute};
+  const dbRow={type:'ot',emp_id:empId,status:'pending',year:leaveYearOf(d,currentYear),date:d,ot_type:otType,hours,reason,req_date:todayStr(),use_transport:useTransport};
   if(_substitute) dbRow.substitute=_substitute;
   let _saved=null;
   if(_supa){
@@ -8040,8 +8125,8 @@ async function saveComp(){
   const _et=document.getElementById('f-end-time')?.value||'';
   const _hrs=parseFloat(document.getElementById('f-hours').value)||8;
   const _substitute=ccReadValidated(); if(_substitute===null) return; // 추가 수신인 (선택)
-  const _r = {id:nextId++,type:'comp',empId,status:'pending',year:currentYear,startDate:s,endDate:e2,hours:_hrs,reason:document.getElementById('f-reason')?.value||'',substitute:_substitute,reqDate:nowKST(),startTime:_st,endTime:_et};
-  const dbRow = {type:'comp',emp_id:empId,status:'pending',year:currentYear,start_date:s,end_date:e2,hours:_r.hours,reason:_r.reason,substitute:_substitute,req_date:_r.reqDate,start_time:_st,end_time:_et};
+  const _r = {id:nextId++,type:'comp',empId,status:'pending',year:leaveYearOf(s,currentYear),startDate:s,endDate:e2,hours:_hrs,reason:document.getElementById('f-reason')?.value||'',substitute:_substitute,reqDate:nowKST(),startTime:_st,endTime:_et};
+  const dbRow = {type:'comp',emp_id:empId,status:'pending',year:leaveYearOf(s,currentYear),start_date:s,end_date:e2,hours:_r.hours,reason:_r.reason,substitute:_substitute,req_date:_r.reqDate,start_time:_st,end_time:_et};
   let _saved = null;
   if(_supa){
     const {data,error}=await _supa.from('requests').insert(dbRow).select().single();
