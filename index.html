@@ -2523,6 +2523,7 @@ function go(page) {
   if(page==='transport') { page='calendar'; }
   if(page==='summer' && !canPerm('summer','view') && !isSummerVisible()) { page='calendar'; }
   setPageAdmin(page);   // 이 메뉴 기준 관리 권한
+  if(page==='requests' && currentPage!=='requests') reqSearchQ='';   // 다른 메뉴에서 들어오면 검색어 초기화
   currentPage=page;
   document.getElementById('page-title').textContent=PAGE_TITLES[page]||page;
   setTimeout(updateBdayAlarmBar, 50);
@@ -4708,13 +4709,24 @@ function openDayDetail(ds) {
       if(timeStr) itemLabel+=`<span style="font-size:13px;color:var(--text3);margin-left:4px">${timeStr}</span>`;
     }
     groups[key].items.push(itemLabel);
+    // 인원 집계용: 같은 사람이 여러 건이어도 1명, 반려는 제외
+    const who = e.req && e.req.empId!=null ? 'id'+e.req.empId : 'nm'+(String(e.label).split(' ')[1]||e.label);
+    const g = groups[key];
+    if(e.status==='pending') (g.pend=g.pend||new Set()).add(who);
+    else if(e.status!=='rejected') (g.ok=g.ok||new Set()).add(who);
   });
+  // 제목 옆 인원수: 승인 인원 (승인대기가 있으면 따로 표시)
+  const cntHtml = g => {
+    const ok=g.ok||new Set(), pend=[...(g.pend||[])].filter(w=>!ok.has(w)).length;
+    return ` <span class="day-cnt" style="margin-left:4px">${ok.size}명</span>`
+      + (pend?` <span style="font-size:12px;font-weight:600;color:#92400e">(승인대기 ${pend}명 별도)</span>`:'');
+  };
 
   const groupHtml = Object.values(groups)
     .filter(g => g.items.length > 0)
     .map(g => `
       <div style="margin-bottom:12px">
-        <div style="font-size:14px;font-weight:700;color:${g.cls};margin-bottom:6px">${g.label}</div>
+        <div style="font-size:14px;font-weight:700;color:${g.cls};margin-bottom:6px">${g.label}${cntHtml(g)}</div>
         <div style="display:flex;flex-direction:column;gap:4px">
           ${g.items.map(item => `<div style="font-size:16px;padding:4px 10px;background:var(--bg);border-radius:6px">${item}</div>`).join('')}
         </div>
@@ -5554,6 +5566,7 @@ function renderRequests(){
   if(reqProcFilter==='none')list=list.filter(r=>r.status!=='pending'&&!r.processedBy);
   else if(reqProcFilter!=='all')list=list.filter(r=>r.processedBy===reqProcFilter);
   list=list.slice().sort((a,b)=>b.id-a.id);
+  const _reqDepts=[...new Set((db.employees||[]).map(e=>e.dept).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko'));
   // 건강검진 신청 목록 (관리자만)
   const healthRows=isAdmin?db.health.filter(h=>String(h.year)===String(yr))
     .slice().sort((a,b)=>b.id-a.id).map(h=>{
@@ -5562,7 +5575,7 @@ function renderRequests(){
       const famCnt=(h.members||[]).filter(m=>m.relation!=='본인').length;
       const reserveDate=main?.reserveDate||'';
       const reqDate=h.reqDate||'';
-      return`<tr class="${h.status==='pending'||h.status==='modify_requested'?'row-pending':''}">
+      return`<tr class="${h.status==='pending'||h.status==='modify_requested'?'row-pending':''}" data-emp="${_reqAttr(e?e.name:'')}" data-dept="${_reqAttr(e?e.dept:'')}">
         <td><div class="name-cell">${av(h.empId)}<span>${e?e.name:'?'}</span></div></td>
         <td>${e?e.dept:''}</td>
         <td>${reserveDate?fmt(reserveDate):'<span style="color:#bbb">미정</span>'}</td>
@@ -5600,7 +5613,7 @@ function renderRequests(){
     else if(r.type==='education'){tl=badge('외근(교육)','trip');det=`${fmt(r.startDate)}${r.endDate&&r.endDate!==r.startDate?' ~ '+fmt(r.endDate):''}${_tm} / ${r.reason||''}`;}
     const canA=isAdmin&&(r.status==='pending'||r.transReqPending);
     const canE=canEdit(r);
-    return`<tr class="${r.status==='pending'?'row-pending':''}">
+    return`<tr class="${r.status==='pending'?'row-pending':''}" data-emp="${_reqAttr(e?e.name:'')}" data-dept="${_reqAttr(e?e.dept:'')}">
       <td><div class="name-cell">${av(r.empId)}<span>${e?e.name:'?'}</span></div></td>
       <td>${e?e.dept:''}</td><td>${tl}</td>
       <td style="max-width:200px;font-size:13px">${det}</td>
@@ -5621,8 +5634,16 @@ function renderRequests(){
         ${['all','pending','approved','rejected'].map(f=>`<button class="filter-btn ${reqFilter===f?'active':''}" onclick="setRF('${f}')">${{all:'전체',pending:'대기',approved:'승인',rejected:'반려'}[f]}</button>`).join('')}
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <input id="req-search" placeholder="🔍 직원 검색..." oninput="filterTableRows('req-table', this.value)"
-          style="padding:6px 12px;border:1px solid var(--border2);border-radius:var(--radius);font-size:14px;width:180px">
+        <span id="req-search-cnt" style="font-size:13px;color:var(--accent);font-weight:600"></span>
+        <select id="req-search-by" onchange="setReqSearchBy(this.value)" title="검색 구분" style="padding:5px 10px;border:1px solid var(--border2);border-radius:var(--radius);font-size:14px;background:var(--surface);color:var(--text)">
+          <option value="emp" ${reqSearchBy==='emp'?'selected':''}>직원</option>
+          <option value="dept" ${reqSearchBy==='dept'?'selected':''}>부서</option>
+        </select>
+        ${reqSearchBy==='dept'?`<select id="req-search" onchange="setReqSearch(this.value)" style="padding:5px 10px;border:1px solid var(--border2);border-radius:var(--radius);font-size:14px;width:180px;background:var(--surface);color:var(--text)">
+          <option value="">전체 부서</option>
+          ${_reqDepts.map(d=>`<option value="${_reqAttr(d)}" ${reqSearchQ===d?'selected':''}>${_reqAttr(d)}</option>`).join('')}
+        </select>`:`<input id="req-search" placeholder="🔍 직원 이름 검색..." value="${_reqAttr(reqSearchQ)}" oninput="setReqSearch(this.value)"
+          style="padding:6px 12px;border:1px solid var(--border2);border-radius:var(--radius);font-size:14px;width:180px">`}
         <select onchange="setRTF(this.value)" style="padding:5px 10px;border:1px solid var(--border2);border-radius:var(--radius);font-size:14px;background:var(--surface);color:var(--text)">
           ${['all','leave','ot','comp','trip','outside','education'].map(t=>`<option value="${t}" ${reqTypeFilter===t?'selected':''}>${{all:'전체 유형',leave:'연차',ot:'특근',comp:'대체휴무',trip:'출장',outside:'외근',education:'외근(교육·이전)'}[t]}</option>`).join('')}
         </select>
@@ -5631,7 +5652,7 @@ function renderRequests(){
           ${_procNames.map(n=>`<option value="${n}" ${reqProcFilter===n?'selected':''}>👤 ${n}</option>`).join('')}
           <option value="none" ${reqProcFilter==='none'?'selected':''}>처리자 기록 없음(이전 건)</option>
         </select>`:''}
-        <button class="btn btn-primary btn-sm" onclick="openAddRequest()">+ 신청하기</button>
+        <button class="btn btn-primary btn-sm" onclick="openRequestHub()">+ 신청하기</button>
       </div>
     </div>
     ${isAdmin&&window._procColsMissing?`<div class="info-bar" style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;margin-bottom:10px">
@@ -5644,13 +5665,36 @@ function renderRequests(){
     </div>
     ${isAdmin?`<div class="card" style="margin-top:8px">
       <div class="card-title">🏥 건강검진 신청 현황 (${db.health.filter(h=>String(h.year)===String(yr)).length}건)</div>
-      <div class="table-wrap"><table>
+      <div class="table-wrap"><table id="req-health-table">
         <thead><tr><th>직원</th><th>부서</th><th>예약일</th><th>가족</th><th>신청일</th><th>상태</th><th>처리</th></tr></thead>
         <tbody>${healthRows}</tbody>
       </table></div>
     </div>`:''}
     ${isAdmin?renderVehApprovalCard():''}
   `);
+  applyReqSearch();
+}
+// ── 승인 화면 검색 (직원 / 부서 구분) ──
+// 신청한 직원의 이름·부서만 비교 (처리자·추가 수신인·사유에 있는 이름은 제외)
+let reqSearchBy='emp', reqSearchQ='';
+function _reqAttr(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); }
+function setReqSearchBy(v){ reqSearchBy=v; reqSearchQ=''; renderRequests(); document.getElementById('req-search')?.focus(); }
+function setReqSearch(v){ reqSearchQ=v; applyReqSearch(); }
+function applyReqSearch(){
+  const q=reqSearchQ.trim();
+  const run=id=>{
+    const tb=document.querySelector('#'+id+' tbody'); if(!tb) return 0;
+    tb.querySelector('.req-none')?.remove();
+    let n=0; const trs=[...tb.querySelectorAll('tr[data-emp]')];
+    trs.forEach(tr=>{
+      const hit=!q || (reqSearchBy==='dept' ? tr.dataset.dept===q : tr.dataset.emp.includes(q));
+      tr.style.display=hit?'':'none'; if(hit) n++;
+    });
+    if(q && trs.length && !n) tb.insertAdjacentHTML('beforeend','<tr class="req-none"><td colspan="9" style="text-align:center;color:var(--text3);padding:24px">검색 결과가 없습니다</td></tr>');
+    return n;
+  };
+  const n=run('req-table'); run('req-health-table');
+  const c=document.getElementById('req-search-cnt'); if(c) c.textContent=q?'검색 '+n+'건':'';
 }
 function setRF(f){reqFilter=f;renderRequests();}
 function setRTF(f){reqTypeFilter=f;renderRequests();}
@@ -6312,7 +6356,7 @@ async function saveOutside() {
     db.requests.unshift(_r);
     saveAll(); showToast(kind==='edu'?'✅ 외근(교육) 신청 완료':'✅ 외근 신청 완료'); await notifyAdmin(_r);
   } else { showToast('⚠️ 저장 실패'); }
-  closeModal(); renderTrip();
+  closeModal(); _afterReqSave(renderTrip);
 }
 
 /* (이전 버전) 단순 외근 신청 — 위 openAddOutside로 교체
@@ -6380,6 +6424,9 @@ async function saveEducation(empId) {
   closeModal(); renderTrip();
 }
 */
+
+// 신청 저장 후 화면: 승인 화면에서 신청했으면 승인 화면에 그대로, 그 외는 기존대로
+function _afterReqSave(render){ if(currentPage==='requests') renderRequests(); else render(); }
 
 // ── 근태 신청 통합 선택창 ──
 // PC: 사이드바 맨 위 [＋ 근태 신청] / 모바일: 하단 탭바 가운데 [＋]
@@ -7348,6 +7395,7 @@ async function saveEmp(){
   closeModal();renderRoster();
 }
 
+// (구) 신청 창 — 2026-12-30부터 사용 안 함. 승인 화면 [+ 신청하기]도 근태 신청 창(openRequestHub)으로 통일
 function openAddRequest(){
   openModal(`<div class="modal-title">신청하기</div>
     <div class="form-grid col1" style="margin-bottom:12px"><div class="field"><label>유형</label><select id="req-type" onchange="updateReqForm()"><option value="leave">연차</option><option value="ot">특근</option><option value="trip">출장</option><option value="comp">대체휴무</option></select></div></div>
@@ -7946,7 +7994,7 @@ async function saveLeave(){
     saveAll();showToast('✅ 신청 완료');await notifyAdmin(_r);
   }else{showToast('⚠️ 저장 실패');}
   closeModal();
-  renderLeave();
+  _afterReqSave(renderLeave);
 }
 
 function openOTMenu(empId){
@@ -8031,7 +8079,7 @@ async function saveOT(){
   db.requests.unshift(_r);
   saveAll(); showToast('✅ 특근 신청 완료'); await notifyAdmin(_r);
   closeModal();
-  renderOT();
+  _afterReqSave(renderOT);
 }
 async function openAddComp(empId){
   if(currentEmp && (!isAdmin || !empId)){ empId = currentEmp.id; } // 지정 없으면 본인 기본(관리자 포함), 직원은 항상 본인
@@ -8158,7 +8206,7 @@ async function saveComp(){
   db.requests.unshift(_r);
   saveAll(); showToast('✅ 대체휴무 신청 완료'); await notifyAdmin(_r);
   closeModal();
-  renderOT();
+  _afterReqSave(renderOT);
 }
 
 async function openAddTrip(kind,empId){
@@ -8214,7 +8262,7 @@ async function saveTrip(kind){
     saveAll(); showToast('✅ 신청 완료'); await notifyAdmin(_r);
   } else { showToast('⚠️ 저장 실패'); }
   closeModal();
-  renderTrip();
+  _afterReqSave(renderTrip);
 }
 
 // ── 수정 모달 ─────────────────────────────────────────────
