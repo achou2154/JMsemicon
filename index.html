@@ -396,13 +396,16 @@ const LUNAR_NEW_YEAR = {
 // ══════════════════════════════════════════════
 let currentPage = 'calendar';
 let currentYear = new Date().getFullYear();   // 올해 (해가 바뀌면 자동으로 다음 해)
-// 개인카드: N월 귀속분(N월 사용분)은 다음달 CARD_DEADLINE_DAY일까지 입력·제출
-const CARD_DEADLINE_DAY = 3;
-// 기본 귀속월: 마감일(3일)까지는 직전월, 4일부터는 당월 (1월 1~3일 → 전년도 12월)
+// 개인카드: N월 귀속분(N월 사용분)은 다음달 CARD_DEADLINE_DAY일까지 입력·제출 (기본값)
+// 총관리 화면에서 월별로 바꾼 마감일은 app_settings 'card_deadlines'에 저장 → _cardDeadlines {'2026-12':'2027-01-08'}
+const CARD_DEADLINE_DAY = 5;
+let _cardDeadlines = {};
+// 기본 귀속월: 직전월 귀속분의 마감일까지는 직전월, 지나면 당월 (1월 초 → 전년도 12월)
 function _calcDefaultCardYM(){
   const now=new Date(); const y=now.getFullYear(), m=now.getMonth()+1;
-  if(now.getDate()<=CARD_DEADLINE_DAY) return m===1 ? {y:y-1,m:12} : {y,m:m-1};
-  return {y,m};
+  const p = m===1 ? {y:y-1,m:12} : {y,m:m-1};
+  const td=`${y}-${String(m).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+  return td<=cardDeadline(p.y,p.m) ? p : {y,m};
 }
 let currentMonth = _calcDefaultCardYM().m;   // 개인카드 귀속월
 let cardYear = _calcDefaultCardYM().y;       // 개인카드 귀속연도
@@ -628,6 +631,7 @@ async function loadAllData() {
         } else { db.appSettings[r.key]=r.value; }
       });
     } catch(e3){ console.warn('하계휴가/설정 로드 실패 (무시):', e3); db.summerPlans=db.summerPlans||[]; db.appSettings=db.appSettings||{}; }
+    applyCardDeadlines(); // 카드내역 월별 마감일
     // 개인카드 내역 로드 (전 연도 포함, year 필터 없이)
     await reloadCardData(); // 전 연도 포함, 1000건 넘어도 나눠서 모두 로드
     await loadVehicleData(); // 차량관리
@@ -2574,11 +2578,54 @@ function changeYear(y){
 
 // ── 규칙 ──
 // · N월 귀속분 = N월 1일~말일 사용분
-// · 입력·제출 기한: 다음달 CARD_DEADLINE_DAY(3)일까지, 이후에는 직원 입력/저장/제출 불가 (관리자는 가능)
+// · 입력·제출 기한: 기본 다음달 CARD_DEADLINE_DAY(5)일까지 (총관리에서 월별 변경 가능), 이후에는 직원 입력/저장/제출 불가 (관리자는 가능)
 // · 영수증은 실물로 제출 (첨부 기능 없음), 엑셀 업로드 기능 없음 (직접 입력)
+function _cardDlKey(year, month){ return `${year}-${String(month).padStart(2,'0')}`; }
 function cardDeadline(year, month) {
+  const custom = _cardDeadlines[_cardDlKey(year, month)];
+  return /^\d{4}-\d{2}-\d{2}$/.test(custom||'') ? custom : cardDefaultDeadline(year, month);
+}
+function cardDefaultDeadline(year, month) {
   const ny = month===12 ? year+1 : year, nm = month===12 ? 1 : month+1;
   return `${ny}-${String(nm).padStart(2,'0')}-${String(CARD_DEADLINE_DAY).padStart(2,'0')}`;
+}
+// 설정을 읽은 뒤 호출: 바뀐 마감일 반영 + 카드 화면을 보고 있지 않으면 기본 귀속월도 다시 맞춤
+function applyCardDeadlines(){
+  const before=_calcDefaultCardYM();
+  const v=db.appSettings && db.appSettings['card_deadlines'];
+  _cardDeadlines = (v && typeof v==='object' && !Array.isArray(v)) ? v : {};
+  const after=_calcDefaultCardYM();
+  if((before.y!==after.y||before.m!==after.m) && currentPage!=='card' && currentPage!=='cardadmin' && cardYear===before.y && currentMonth===before.m){ cardYear=after.y; currentMonth=after.m; }
+}
+// 총관리: 해당 월 마감일 저장 (iso=null 이면 기본값으로)
+async function saveCardDeadline(yr, mo, reset){
+  const def=cardDefaultDeadline(yr,mo);
+  let iso=def;
+  if(!reset){
+    iso=getDateVal('card-dl');
+    const d=iso?new Date(iso+'T00:00:00'):null;
+    const ok=d && !isNaN(d) && d.getDate()===Number(iso.slice(8,10));
+    if(!ok){ showToast('⚠️ 마감일을 정확히 입력해 주세요'); return; }
+    if(iso.slice(0,7)<=_cardDlKey(yr,mo)){ showToast(`⚠️ ${mo}월 귀속분 마감일은 다음 달 1일 이후로 정해 주세요`); return; }
+    if(Number(iso.slice(0,4))>yr+1){ showToast('⚠️ 마감일 연도를 확인해 주세요'); return; }
+  }
+  if(iso===cardDeadline(yr,mo)){ showToast('이미 '+iso+' 마감으로 되어 있습니다'); renderCardAdmin(yr,mo); return; }
+  if(iso<todayStr() && !confirm(`${iso}은 이미 지난 날짜입니다.\n저장하면 직원의 ${mo}월 귀속분 입력·제출이 바로 마감됩니다. 계속할까요?`)) return;
+  let map=Object.assign({}, _cardDeadlines);
+  if(_supa){
+    // 다른 관리자가 바꾼 달을 덮어쓰지 않도록 최신값을 읽어 합침
+    const cur=await _supa.from('app_settings').select('value').eq('key','card_deadlines').maybeSingle();
+    if(cur.error){ showToast('⚠️ 저장 실패: '+cur.error.message); return; }
+    try{ const v=cur.data&&cur.data.value; map=v?(typeof v==='string'?JSON.parse(v):v):{}; }catch(e){ map={}; }
+  }
+  if(iso===def) delete map[_cardDlKey(yr,mo)]; else map[_cardDlKey(yr,mo)]=iso;
+  if(_supa){
+    const {data,error}=await _supa.from('app_settings').upsert({key:'card_deadlines',value:JSON.stringify(map),updated_at:new Date().toISOString()},{onConflict:'key'}).select();
+    if(error||!data||!data.length){ showToast('⚠️ 마감일 저장 실패'+(error?': '+error.message:'')); return; }
+  }
+  db.appSettings=db.appSettings||{}; db.appSettings['card_deadlines']=map; _cardDeadlines=map;
+  showToast(`✅ ${yr}년 ${mo}월 귀속분 마감일: ${iso}`);
+  renderCardAdmin(yr,mo);
 }
 function cardIsClosed(year, month) { return todayStr() > cardDeadline(year, month); }
 
@@ -3084,7 +3131,16 @@ function renderCardAdmin(yr, mo) {
         <div class="card-title" style="margin:0;color:#dc2626">📋 ${yr}년 ${isAllMode?'전체':mo+'월 귀속분'} ${K} 사용내역 현황</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${yearNav}${monthTabs}</div>
       </div>
-      ${isAllMode?'':`<div style="font-size:13px;color:var(--text3);margin-bottom:10px">직원 입력·제출 마감: ${cardDeadline(yr,mo)}</div>`}
+      ${isAllMode?'':`<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--text2);margin-bottom:12px">
+        <span style="font-weight:700">⏰ ${mo}월 귀속분 직원 입력·제출 마감</span>
+        <span style="width:215px">${makeDateInput('card-dl', cardDeadline(yr,mo), true)}</span>
+        <button class="btn btn-sm btn-primary" onclick="saveCardDeadline(${yr},${mo})">마감일 저장</button>
+        ${cardDeadline(yr,mo)!==cardDefaultDeadline(yr,mo)
+          ?`<button class="btn btn-sm" onclick="saveCardDeadline(${yr},${mo},true)">기본일(${CARD_DEADLINE_DAY}일)로 변경</button><span style="color:#b45309;font-weight:600">기본 마감일에서 변경됨</span>`
+          :`<span style="color:var(--text3)">기본: 다음 달 ${CARD_DEADLINE_DAY}일</span>`}
+        ${cardIsClosed(yr,mo)?'<span style="color:#dc2626;font-weight:600">마감됨</span>':''}
+        <span style="color:var(--text3)">· 개인카드·법인카드 공통</span>
+      </div>`}
       ${isCorp?'<div style="font-size:13px;color:var(--text3);margin-bottom:10px">※ 법인카드는 회사가 카드사에 결제하므로 입금 정보가 없습니다.</div>':''}
       <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px">
         <thead><tr style="background:var(--bg);color:var(--text2)">${th('이름')}${th('부서')}${heads}</tr></thead>
